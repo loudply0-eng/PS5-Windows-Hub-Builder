@@ -44,6 +44,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Setup Visual Studio x64 native toolchain
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+
       - name: Build shared Kraken decoder plugin
         shell: pwsh
         run: |
@@ -51,7 +56,7 @@ jobs:
           dotnet --info
           dotnet publish native/kraken/ABRJKrakenDecoder.csproj `
             -c Release -r win-x64 `
-            -p:NativeLib=Shared -p:SelfContained=true `
+            -p:NativeLib=Shared -p:SelfContained=true -p:PublishAot=true `
             -o dist-kraken
           if (-not (Test-Path 'dist-kraken/ABRJKrakenDecoder.dll')) {
             throw 'NativeAOT did not produce ABRJKrakenDecoder.dll'
