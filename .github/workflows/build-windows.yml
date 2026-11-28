@@ -61,62 +61,79 @@ jobs:
           cmake --build build-package-provider --parallel 2
           test -f build-package-provider/ABRJPackageProvider.dll
 
-      - name: Fetch upstream AnyPS5 source at fixed release
+      - name: Fetch and patch upstream AnyPS5 source at fixed release
         run: |
           set -euo pipefail
           git clone --depth 1 --branch v0.1.5 https://github.com/boykopovar/AnyPS5.git upstream
+          git -C upstream submodule update --init --recursive --depth 1 --jobs 8
           actual="$(git -C upstream rev-parse HEAD)"
           expected="62bd7dd61e2b8a7a59262c4c145edff549bae5b9"
           test "$actual" = "$expected"
-          echo "Verified AnyPS5 v0.1.5 source: $actual"
+          cp patches/anyps5/core/libs/prx/libc/include/AppArchive.hpp upstream/core/libs/prx/libc/include/AppArchive.hpp
+          cp patches/anyps5/core/libs/prx/libc/src/AppArchive.cpp upstream/core/libs/prx/libc/src/AppArchive.cpp
+          cp patches/anyps5/core/libs/prx/libc/src/FileAndHeap.cpp upstream/core/libs/prx/libc/src/FileAndHeap.cpp
+          cp patches/anyps5/core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp upstream/core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp
+          git -C upstream config user.name "PS5 Windows Hub Builder"
+          git -C upstream config user.email "builder@users.noreply.github.com"
+          git -C upstream add core/libs/prx/libc/include/AppArchive.hpp core/libs/prx/libc/src/AppArchive.cpp core/libs/prx/libc/src/FileAndHeap.cpp core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp
+          git -C upstream commit -m "Add source-backed ABRJ PKG/FPKG app0 provider"
+          echo "Verified and patched AnyPS5 v0.1.5 source: $actual"
 
-      - name: Configure relinker-only Windows build
+      - name: Configure full AnyPS5 Windows runtime
         run: |
           set -euo pipefail
-          cmake -S upstream -B build-relinker -G Ninja \
+          cmake -S upstream -B build-anyps5 -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
             -DCMAKE_C_COMPILER=gcc \
             -DCMAKE_CXX_COMPILER=g++ \
-            -DANYPS5_RELINKER_ONLY=ON \
-            -DBUILD_TESTING=ON
+            '-DANYPS5_AGC_EXECUTION_TESTS=F16ToF32Unpack;F64FmaSubnormals;RegistrationPrepareShutdown'
 
-      - name: Build
+      - name: Verify test registration
         run: |
           set -euo pipefail
-          cmake --build build-relinker --parallel 2
+          python upstream/tools/check_test_registration.py build-anyps5
 
-      - name: Run relinker tests
+      - name: Build full AnyPS5 runtime
         run: |
           set -euo pipefail
-          ctest --test-dir build-relinker -L relinker --output-on-failure
+          cmake --build build-anyps5 --parallel 2
+          cmake --build build-anyps5 --target libs --parallel 2
 
-      - name: Prepare binaries, corresponding source and checksums
+      - name: Run AnyPS5 tests
+        run: |
+          set -euo pipefail
+          ctest --test-dir build-anyps5 --output-on-failure --timeout 120 --parallel 4 --no-tests=error
+
+      - name: Prepare full engine binaries, corresponding source and checksums
         if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          test -f build-relinker/core/relinker/relinker.exe
+          test -f build-anyps5/core/relinker/relinker.exe
           test -f build-package-provider/ABRJPackageProvider.dll
           test -f dist-kraken/ABRJKrakenDecoder.dll
-          mkdir -p dist
-          cp build-relinker/core/relinker/relinker.exe dist/relinker.exe
-          cp build-package-provider/ABRJPackageProvider.dll dist/
-          cp dist-kraken/ABRJKrakenDecoder.dll dist/
+          mkdir -p dist/runtime
+          cp build-anyps5/core/relinker/relinker.exe dist/runtime/
+          find build-anyps5 -type f -iname '*.dll' ! -path '*/tests/*' ! -path '*/CMakeFiles/*' -exec cp --parents '{}' dist/runtime/ \;
+          cp build-package-provider/ABRJPackageProvider.dll dist/runtime/
+          cp dist-kraken/ABRJKrakenDecoder.dll dist/runtime/
           cp upstream/LICENSE dist/LICENSE-AnyPS5.txt
           cp licenses/ProsperoPkgTool-MIT.txt dist/
-          git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-source.zip HEAD
+          git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-ABRJ-source.zip HEAD
           git archive --format=zip --output=dist/PS5-Windows-Hub-Builder-source.zip HEAD
           printf '%s\n' \
-            'PS5 Windows Hub - package-provider integration preview' \
-            'Build scope: AnyPS5 relinker-only plus standalone ABRJ package-provider DLL' \
-            'AnyPS5 app0-provider hooks, stdio/mmap integration and real-game boot are not complete.' \
+            'PS5 Windows Hub - full AnyPS5 package-provider integration preview' \
+            'Build scope: AnyPS5 full Windows runtime plus source-backed ABRJ PKG/FPKG app0 provider and Kraken decoder' \
+            'Package runtime access uses ABRJ_APP0_PKG and reads the original package by range.' \
+            'No real PS5 game boot has been verified; encrypted retail packages and unsupported SELF/codec variants remain unsupported.' \
             'Upstream: https://github.com/boykopovar/AnyPS5' \
             'Upstream tag: v0.1.5' \
-            'Upstream commit: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
+            'Upstream base commit: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
             'AnyPS5 license: GPL-2.0-only' \
             'Kraken decoder license: MIT (notice included).' \
-            'Both corresponding source archives and applicable license notices are included.' \
+            'Patched upstream source and matching Builder source are included.' \
             > dist/BUILD-INFO.txt
-          sha256sum dist/* > dist/SHA256SUMS.txt
+          sha256sum dist/runtime/* dist/* > dist/SHA256SUMS.txt
 
       - name: Upload Windows build artifact
         if: github.event_name == 'workflow_dispatch'
