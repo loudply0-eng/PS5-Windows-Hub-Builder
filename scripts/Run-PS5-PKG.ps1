@@ -45,11 +45,22 @@ try {
     $relinker = Join-Path $runtimeRoot "core\relinker\relinker.exe"
     $systemLibraries = Join-Path $runtimeRoot "core\libs\libs"
 
-    foreach ($required in @($converter, $relinker, (Join-Path $systemLibraries "libc.prx"))) {
+    foreach ($required in @(
+        $converter,
+        $relinker,
+        (Join-Path $systemLibraries "libc.prx"),
+        (Join-Path $systemLibraries "libgcc_s_seh-1.dll"),
+        (Join-Path $systemLibraries "libstdc++-6.dll"),
+        (Join-Path $systemLibraries "libwinpthread-1.dll")
+    )) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
             throw "The AnyPS5 Windows package is incomplete. Missing: $required"
         }
     }
+
+    # The converter and the relinker are MinGW-built native executables.
+    # They need the staged AnyPS5/MinGW DLLs on PATH before relinking starts.
+    $env:PATH = "$systemLibraries;$env:PATH"
 
     $gameName = [System.IO.Path]::GetFileNameWithoutExtension($package)
     $safeName = [regex]::Replace($gameName, '[^A-Za-z0-9._-]', '_').Trim([char[]]@(' ', '.'))
