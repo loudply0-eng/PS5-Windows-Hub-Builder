@@ -1,4 +1,4 @@
-name: Build AnyPS5 Windows relinker
+name: Build AnyPS5 Windows PKG runtime
 
 on:
   workflow_dispatch:
@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned MSYS2 toolchain environment
+        id: msys2
         uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
         with:
           msystem: UCRT64
@@ -118,18 +119,29 @@ jobs:
             -DCMAKE_C_COMPILER=gcc \
             -DCMAKE_CXX_COMPILER=g++ \
             -DANYPS5_RELINKER_ONLY=OFF \
-            -DBUILD_TESTING=OFF \
+            -DBUILD_TESTING=ON \
             -DPython3_EXECUTABLE="$(cygpath -m "$(command -v python)")"
 
-      - name: Build AnyPS5 relinker and system PRX libraries
+      - name: Check full-build test registration
         run: |
           set -euo pipefail
-          cmake --build build-runtime --target relinker libs --parallel 2
+          python upstream/tools/check_test_registration.py build-runtime
+
+      - name: Build the complete AnyPS5 Windows tree
+        run: |
+          set -euo pipefail
+          cmake --build build-runtime --parallel 2
+          cmake --build build-runtime --target libs --parallel 2
           test -f build-runtime/core/relinker/relinker.exe
           test -f build-runtime/core/libs/libs/libc.prx
           count="$(find build-runtime/core/libs/libs -maxdepth 1 -type f -name '*.prx' | wc -l)"
           test "$count" -gt 0
           echo "Built $count patched system PRX libraries"
+
+      - name: Run full AnyPS5 Windows tests
+        run: |
+          set -euo pipefail
+          ctest --test-dir build-runtime --output-on-failure --timeout 120 --parallel 4 --no-tests=error
 
       - name: Stage the standalone PKG launcher and full AnyPS5 runtime
         if: github.event_name == 'workflow_dispatch'
@@ -171,35 +183,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: PS5-Windows-Hub-PKG-Preview
-          path: dist/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Prepare binaries, corresponding source and checksums
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          set -euo pipefail
-          test -f build-relinker/core/relinker/relinker.exe
-          mkdir -p dist
-          cp build-relinker/core/relinker/relinker.exe dist/relinker.exe
-          cp upstream/LICENSE dist/LICENSE-AnyPS5.txt
-          git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-source.zip HEAD
-          printf '%s\n' \
-            'PS5 Windows Hub - engine build preview' \
-            'Build scope: AnyPS5 relinker-only (not the complete game runtime)' \
-            'Upstream: https://github.com/boykopovar/AnyPS5' \
-            'Upstream tag: v0.1.5' \
-            'Upstream commit: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
-            'License: GPL-2.0-only' \
-            'The matching upstream source archive and license are included.' \
-            > dist/BUILD-INFO.txt
-          sha256sum dist/relinker.exe dist/AnyPS5-v0.1.5-source.zip > dist/SHA256SUMS.txt
-
-      - name: Upload Windows build artifact
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: PS5-Windows-Hub-Engine-Preview
           path: dist/
           if-no-files-found: error
           retention-days: 14
