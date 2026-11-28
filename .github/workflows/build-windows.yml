@@ -126,7 +126,15 @@ jobs:
           test -f dist-kraken/ABRJKrakenDecoder.dll
           mkdir -p dist/runtime
           cp build-anyps5/core/relinker/relinker.exe dist/runtime/
-          find build-anyps5 -type f -iname '*.dll' ! -path '*/tests/*' ! -path '*/CMakeFiles/*' -exec cp --parents '{}' dist/runtime/ \;
+          while IFS= read -r -d '' dll; do
+            name="$(basename "$dll")"
+            destination="dist/runtime/$name"
+            if [ -f "$destination" ]; then
+              cmp -s "$dll" "$destination" || { echo "Conflicting runtime DLL name: $name" >&2; exit 1; }
+            else
+              cp "$dll" "$destination"
+            fi
+          done < <(find build-anyps5 -type f -iname '*.dll' ! -path '*/tests/*' ! -path '*/CMakeFiles/*' -print0)
           cp build-package-provider/ABRJPackageProvider.dll dist/runtime/
           cp dist-kraken/ABRJKrakenDecoder.dll dist/runtime/
           cp scripts/Build-And-Run-Pkg.ps1 dist/runtime/
@@ -150,7 +158,7 @@ jobs:
             'Kraken decoder license: MIT (notice included).' \
             'Patched upstream source and matching Builder source are included.' \
             > dist/BUILD-INFO.txt
-          sha256sum dist/runtime/* dist/* > dist/SHA256SUMS.txt
+          find dist -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > dist/SHA256SUMS.txt
 
       - name: Upload Windows build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
