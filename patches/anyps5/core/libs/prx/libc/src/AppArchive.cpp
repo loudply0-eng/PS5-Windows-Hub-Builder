@@ -375,7 +375,11 @@ void AppArchiveRefuseOnly_nid_no_patch(const std::filesystem::path& hostPath, co
 }
 
 void AppArchiveRefuseMergedListing_nid_no_patch(const std::filesystem::path& hostPath, const char* guestPath) {
-    if (AppArchiveHasDirectory_nid_no_patch(hostPath)) NotImplemented_nid_no_patch((std::string("listing ") + guestPath + " merged with app0.zar").c_str());
+#ifdef _WIN32
+    if (Opened().package != nullptr) return;
+#endif
+    if (AppArchiveHasDirectory_nid_no_patch(hostPath))
+        NotImplemented_nid_no_patch((std::string("listing ") + guestPath + " merged with app0.zar").c_str());
 }
 
 void AppArchiveRefuseDescriptor_nid_no_patch(int descriptor, const char* operation) {
