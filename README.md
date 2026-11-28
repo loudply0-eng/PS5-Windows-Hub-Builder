@@ -23,7 +23,8 @@ The pull-request and manual CI validate the relinker-only toolchain, the full Wi
 ## Upstream and license
 
 - https://github.com/boykopovar/AnyPS5
-- AnyPS5 upstream license: GPL-2.0-only\n- `pkg-to-anyps5` converter license: GPL-3.0-or-later. It is shipped as a separate executable and is not linked into AnyPS5.
+- AnyPS5 upstream license: GPL-2.0-only
+- `pkg-to-anyps5` converter license: GPL-3.0-or-later. It is shipped as a separate executable and is not linked into AnyPS5.
 
 Every distributed build derived from AnyPS5 must meet the GPL-2.0-only source and notice requirements. The workflow includes matching source archives and license notices for both programs with the build artifact.
 
