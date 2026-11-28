@@ -263,7 +263,7 @@ std::uint64_t AppArchiveRead_nid_no_patch(std::uint64_t handle, std::uint64_t of
     return read;
 }
 
-std::vector<AppArchiveDirectoryEntry> AppArchiveList_nid_no_patch(std::uint32_t handle) {
+std::vector<AppArchiveDirectoryEntry> AppArchiveList_nid_no_patch(std::uint64_t handle) {
     auto& archive = Opened();
     auto& reader = Reader(handle);
     const auto zarHandle = static_cast<ZArchiveNodeHandle>(handle);
@@ -323,7 +323,7 @@ std::vector<AppArchiveDirectoryEntry> AppArchiveListDirectory_nid_no_patch(const
         name.reserve(entry.Name.size());
         for (const unsigned char value : entry.Name) name.push_back(static_cast<char8_t>(value));
         if (!AppArchiveLookup_nid_no_patch(hostPath / std::filesystem::path(name), &node))
-            throw std::runtime_error("app0.zar is damaged: directory child " + entry.Name + " cannot be looked up");
+            throw std::runtime_error("app0 archive is damaged: directory child " + entry.Name + " cannot be looked up");
         entry.Handle = node.Handle;
         entry.Size = node.Size;
     }
@@ -358,7 +358,7 @@ void AppArchiveRefuseMergedListing_nid_no_patch(const std::filesystem::path& hos
 }
 
 void AppArchiveRefuseDescriptor_nid_no_patch(int descriptor, const char* operation) {
-    if (AppArchiveDescriptor_nid_no_patch(descriptor, nullptr, nullptr)) NotImplemented_nid_no_patch((std::string(operation) + " of a file read from app0.zar").c_str());
+    if (AppArchiveDescriptor_nid_no_patch(descriptor, nullptr, nullptr)) NotImplemented_nid_no_patch((std::string(operation) + " of a file read from app0 archive").c_str());
 }
 
 std::filesystem::path AppArchivePath_nid_no_patch() {
@@ -367,7 +367,11 @@ std::filesystem::path AppArchivePath_nid_no_patch() {
 
 bool AppArchiveOnly_nid_no_patch(const std::filesystem::path& hostPath) {
     auto& archive = Opened();
+    #ifdef _WIN32
+    if (!archive.reader && archive.package == nullptr) return false;
+#else
     if (!archive.reader) return false;
+#endif
     std::error_code error;
     const auto status = std::filesystem::symlink_status(hostPath, error);
     if (std::filesystem::exists(status) || (error && error != std::errc::no_such_file_or_directory)) return false;
