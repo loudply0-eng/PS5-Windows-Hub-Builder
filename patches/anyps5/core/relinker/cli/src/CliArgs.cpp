@@ -278,6 +278,8 @@ Args ParseArgs(int argc, char* argv[]) {
         throw std::runtime_error("--app0-pkg currently requires --autorun");
     if (!args.app0PackagePath.empty() && args.dryRun)
         throw std::runtime_error("--app0-pkg cannot be used with --dry-run");
+    if (!args.app0PackagePath.empty() && !args.patchesPath.empty())
+        throw std::runtime_error("--app0-pkg cannot yet be combined with --patches or game patch input");
     if (!args.app0PackagePath.empty()) {
         auto extension = Io::Utf8Path(Io::NativePath(args.app0PackagePath).extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char value) {
