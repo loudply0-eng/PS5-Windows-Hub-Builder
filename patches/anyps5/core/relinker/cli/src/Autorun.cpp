@@ -36,7 +36,7 @@ std::vector<wchar_t> BuildChildEnvironment(const std::wstring& packagePath) {
             const auto separator = entry.find(L'=', entry.empty() || entry.front() != L'=' ? 0 : 1);
             if (separator != std::wstring::npos) {
                 const auto name = entry.substr(0, separator);
-                if (_wcsicmp(name.c_str(), L"ABRJ_APP0_PKG") == 0) continue;
+                if (!packagePath.empty() && _wcsicmp(name.c_str(), L"ABRJ_APP0_PKG") == 0) continue;
             }
             entries.push_back(std::move(entry));
         }
