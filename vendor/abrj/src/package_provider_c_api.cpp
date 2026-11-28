@@ -1,4 +1,3 @@
-#define ABRJ_PACKAGE_PROVIDER_BUILD
 #include "abrj/package_provider_abi.h"
 
 #include "abrj/byte_source.hpp"
