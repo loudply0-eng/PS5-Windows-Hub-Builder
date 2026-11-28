@@ -566,7 +566,9 @@ int Run(const int argc, char* argv[]) {
             extraExecutables.push_back({executable, relative, input, output});
         }
 
-        const auto patches = LoadPatches(args);
+        if (packageMode && !args.patchesPath.empty())
+            throw Domain::RelinkerException("Explicit patch-file input is not yet supported for direct PKG conversion.");
+        const auto patches = packageMode ? std::vector<Relinker::GamePatch::PatchEntry>{} : LoadPatches(args);
 #ifdef _WIN32
         const std::string mainTarget = packageMode ? "eboot.bin" : Io::Utf8Path(Io::NativePath(args.inputPath).filename());
 #else
@@ -626,8 +628,8 @@ int Run(const int argc, char* argv[]) {
 #endif
         const auto desktopEntry = args.toWindows || args.toMacos || metadataRoot.empty() ? std::nullopt : desktopEntryWriter.Prepare(metadataRoot, Io::NativePath(absPath));
         std::vector<std::filesystem::path> metadataInputs;
-        if (args.toWindows || desktopEntry) metadataInputs.push_back(metadataRoot / "icon0.png");
-        if (desktopEntry) metadataInputs.push_back(metadataRoot / "param.json");
+        if (!metadataRoot.empty() && (args.toWindows || desktopEntry)) metadataInputs.push_back(metadataRoot / "icon0.png");
+        if (desktopEntry && !metadataRoot.empty()) metadataInputs.push_back(metadataRoot / "param.json");
 
         const auto checkOutputInputs = [&](const std::filesystem::path& path, const char* kind) {
             if (!std::filesystem::exists(path)) return;
