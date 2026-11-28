@@ -265,13 +265,6 @@ std::uint64_t AppArchiveRead_nid_no_patch(std::uint64_t handle, std::uint64_t of
 
 std::vector<AppArchiveDirectoryEntry> AppArchiveList_nid_no_patch(std::uint32_t handle) {
     auto& archive = Opened();
-#ifdef _WIN32
-    if (archive.package != nullptr) {
-        CheckPackageProviderResult(archive.packageListCount, "AppArchiveList");
-        const auto root = archive.app0;
-        return AppArchiveListDirectory_nid_no_patch(root);
-    }
-#endif
     auto& reader = Reader(handle);
     const auto zarHandle = static_cast<ZArchiveNodeHandle>(handle);
     if (!reader.IsDirectory(zarHandle)) throw std::invalid_argument("AppArchiveList: handle " + std::to_string(handle) + " is not a directory");
@@ -287,9 +280,42 @@ std::vector<AppArchiveDirectoryEntry> AppArchiveList_nid_no_patch(std::uint32_t 
 }
 
 std::vector<AppArchiveDirectoryEntry> AppArchiveListDirectory_nid_no_patch(const std::filesystem::path& hostPath) {
+    auto& archive = Opened();
+#ifdef _WIN32
+    if (archive.package != nullptr) {
+        std::string relative;
+        if (!ArchiveRelative(archive, hostPath, relative))
+            throw std::invalid_argument("AppArchiveListDirectory: path is outside the package-backed app0 root");
+        AppArchiveNode directory{};
+        if (!AppArchiveLookup_nid_no_patch(hostPath, &directory) || !directory.Directory)
+            throw std::invalid_argument("AppArchiveListDirectory: path is not a package directory");
+        CheckPackageProviderResult(archive.packageListCount, "AppArchiveListDirectory");
+        CheckPackageProviderResult(archive.packageListItem, "AppArchiveListDirectory");
+        std::uint64_t count = 0;
+        std::array<char, 2048> error{};
+        if (archive.packageListCount(archive.package, relative.c_str(), &count, error.data(), error.size()) != 0)
+            throw std::runtime_error(std::string("ABRJ package list failed: ") + error.data());
+        if (count > 250000) throw std::runtime_error("ABRJ package directory exceeds the 250,000-entry safety limit");
+        std::vector<AppArchiveDirectoryEntry> result;
+        result.reserve(static_cast<std::size_t>(count));
+        for (std::uint64_t index = 0; index < count; ++index) {
+            std::array<char, 4096> name{};
+            std::uint32_t kind = 0;
+            std::uint64_t id = 0;
+            std::uint64_t size = 0;
+            if (archive.packageListItem(archive.package, relative.c_str(), index,
+                    name.data(), name.size(), &kind, &id, &size,
+                    error.data(), error.size()) != 0)
+                throw std::runtime_error(std::string("ABRJ package directory entry failed: ") + error.data());
+            if (kind != 1 && kind != 2) throw std::runtime_error("ABRJ package provider returned an invalid child type");
+            result.push_back({std::string(name.data()), kind == 2, id, size});
+        }
+        return result;
+    }
+#endif
     AppArchiveNode directory{};
     if (!AppArchiveLookup_nid_no_patch(hostPath, &directory) || !directory.Directory)
-        throw std::invalid_argument("AppArchiveListDirectory: path is not an app0.zar directory");
+        throw std::invalid_argument("AppArchiveListDirectory: path is not an app0 archive directory");
     auto entries = AppArchiveList_nid_no_patch(directory.Handle);
     for (auto& entry : entries) {
         AppArchiveNode node{};
