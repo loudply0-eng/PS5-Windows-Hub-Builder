@@ -136,6 +136,7 @@ jobs:
           done
           cp upstream/LICENSE dist/LICENSE-AnyPS5.txt
           cp licenses/ProsperoPkgTool-MIT.txt dist/
+          cp licenses/ABRJ-Package-Provider-MIT.txt dist/
           git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-ABRJ-source.zip HEAD
           git archive --format=zip --output=dist/PS5-Windows-Hub-Builder-source.zip HEAD
           printf '%s\n' \
