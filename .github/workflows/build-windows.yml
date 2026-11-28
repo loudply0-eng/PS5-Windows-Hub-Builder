@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ps5-windows-hub-build
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-windows:
