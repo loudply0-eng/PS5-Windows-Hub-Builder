@@ -20,6 +20,7 @@ target_include_directories(abrj_package_provider PUBLIC include)
 target_compile_definitions(abrj_package_provider PRIVATE ABRJ_PACKAGE_PROVIDER_BUILD)
 target_compile_features(abrj_package_provider PRIVATE cxx_std_20)
 set_target_properties(abrj_package_provider PROPERTIES
+    PREFIX ""
     OUTPUT_NAME "ABRJPackageProvider"
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES
