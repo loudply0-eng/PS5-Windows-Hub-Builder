@@ -43,3 +43,14 @@ A distributed derivative containing AnyPS5 must comply with GPL-2.0-only source 
 - PKG/FPKG file access remains read-only.
 - No DRM circumvention, key extraction, or retail package decryption is implemented.
 - No Stable release is created by this draft workflow.
+
+
+## Experimental direct PKG runner
+
+When a Windows preview artifact passes CI, place a legally obtained Debug FPKG beside (or elsewhere on) the disk and run:
+
+```powershell
+.\Build-And-Run-Pkg.ps1 .\YourGame.pkg
+```
+
+The script invokes the AnyPS5 Relinker with `--app0-pkg`, writes a separate `*-AnyPS5.exe`, and starts it with the original package exposed as `/app0`. Use `-OutputPath <path>` to choose another output, or `-Force` to replace an existing output. It does not extract the whole package. This experimental route requires an unwrapped ELF `eboot.bin` and supported ELF modules; SELF/fSELF and retail-encrypted PKG remain unsupported. The script is a build/launch helper, not evidence of a successful real-game boot.
