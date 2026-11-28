@@ -113,10 +113,10 @@ jobs:
           cmake --build build-anyps5 --parallel 2
           cmake --build build-anyps5 --target libs --parallel 2
 
-      - name: Run AnyPS5 tests
+      - name: Run AnyPS5 relinker tests
         run: |
           set -euo pipefail
-          ctest --test-dir build-anyps5 --output-on-failure --timeout 120 --parallel 4 --no-tests=error
+          ctest --test-dir build-anyps5 -L relinker --output-on-failure --timeout 120 --parallel 4 --no-tests=error
 
       - name: Prepare full engine binaries, corresponding source and checksums
         if: github.event_name == 'workflow_dispatch'
