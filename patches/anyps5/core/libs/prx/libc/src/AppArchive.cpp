@@ -370,6 +370,9 @@ void AppArchiveReady_nid_no_patch() {
 }
 
 void AppArchiveRefuseOnly_nid_no_patch(const std::filesystem::path& hostPath, const char* guestPath, const char* operation) {
+#ifdef _WIN32
+    if (Opened().package != nullptr) return;
+#endif
     if (!AppArchiveOnly_nid_no_patch(hostPath)) return;
     NotImplemented_nid_no_patch((std::string(operation) + " " + guestPath + " in app0 package archive").c_str());
 }
