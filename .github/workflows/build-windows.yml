@@ -81,6 +81,11 @@ jobs:
           set -euo pipefail
           ctest --test-dir build-relinker -L relinker --output-on-failure
 
+      - name: Test Windows PKG picker script syntax
+        run: |
+          set -euo pipefail
+          powershell.exe -NoProfile -Command "[void][scriptblock]::Create((Get-Content -Raw 'scripts/Run-PS5-PKG.ps1'))"
+
       - name: Test and build the separate PKG-to-AnyPS5 converter
         run: |
           set -euo pipefail
@@ -94,6 +99,8 @@ jobs:
           set -euo pipefail
           git_root="/c/Program Files/Git"
           if [[ -d "$git_root/usr/bin" ]]; then
+            printf '%s\n' "$(cygpath -w "$git_root/usr/bin")" >> "$GITHUB_PATH"
+            printf '%s\n' "$(cygpath -w "$git_root/cmd")" >> "$GITHUB_PATH"
             export PATH="$git_root/usr/bin:$git_root/cmd:$PATH"
           fi
           for cert in \
@@ -144,7 +151,7 @@ jobs:
           ctest --test-dir build-runtime --output-on-failure --timeout 120 --parallel 4 --no-tests=error
 
       - name: Stage the standalone PKG launcher and full AnyPS5 runtime
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
         run: |
           set -euo pipefail
           mkdir -p dist/AnyPS5-runtime/core/relinker dist/AnyPS5-runtime/core/libs/libs
