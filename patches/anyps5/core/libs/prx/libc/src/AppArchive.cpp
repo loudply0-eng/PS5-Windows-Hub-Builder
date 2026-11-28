@@ -10,6 +10,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <array>
 #include <vector>
 #ifdef _WIN32
@@ -30,6 +31,8 @@ struct Archive {
 #ifdef _WIN32
     HMODULE packageModule = nullptr;
     void* package = nullptr;
+    std::mutex packagePathMutex;
+    std::unordered_map<std::uint64_t, std::string> packagePathsById;
     std::uint32_t (__cdecl* packageAbiVersion)() = nullptr;
     void (__cdecl* packageClose)(void*) = nullptr;
     std::int32_t (__cdecl* packageStat)(void*, const char*, std::uint64_t*, std::uint32_t*, std::uint64_t*, char*, std::uint64_t) = nullptr;
@@ -223,6 +226,10 @@ bool AppArchiveLookup_nid_no_patch(const std::filesystem::path& hostPath, AppArc
         node->Handle = id;
         node->Directory = kind == 2;
         node->Size = node->Directory ? 0 : size;
+        {
+            std::lock_guard lock(archive.packagePathMutex);
+            archive.packagePathsById[id] = relative;
+        }
         return true;
     }
 #endif
@@ -265,6 +272,20 @@ std::uint64_t AppArchiveRead_nid_no_patch(std::uint64_t handle, std::uint64_t of
 
 std::vector<AppArchiveDirectoryEntry> AppArchiveList_nid_no_patch(std::uint64_t handle) {
     auto& archive = Opened();
+#ifdef _WIN32
+    if (archive.package != nullptr) {
+        std::string relative;
+        {
+            std::lock_guard lock(archive.packagePathMutex);
+            const auto found = archive.packagePathsById.find(handle);
+            if (found == archive.packagePathsById.end())
+                throw std::invalid_argument("AppArchiveList: unknown package entry handle " + std::to_string(handle));
+            relative = found->second;
+        }
+        const auto path = relative.empty() ? archive.app0 : archive.app0 / std::filesystem::u8path(relative);
+        return AppArchiveListDirectory_nid_no_patch(path);
+    }
+#endif
     auto& reader = Reader(handle);
     const auto zarHandle = static_cast<ZArchiveNodeHandle>(handle);
     if (!reader.IsDirectory(zarHandle)) throw std::invalid_argument("AppArchiveList: handle " + std::to_string(handle) + " is not a directory");
