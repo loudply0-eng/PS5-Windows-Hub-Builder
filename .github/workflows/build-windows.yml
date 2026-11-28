@@ -119,7 +119,6 @@ jobs:
           ctest --test-dir build-anyps5 -L relinker --output-on-failure --timeout 120 --parallel 4 --no-tests=error
 
       - name: Prepare full engine binaries, corresponding source and checksums
-        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           test -f build-anyps5/core/relinker/relinker.exe
@@ -154,7 +153,6 @@ jobs:
           sha256sum dist/runtime/* dist/* > dist/SHA256SUMS.txt
 
       - name: Upload Windows build artifact
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: PS5-Windows-Hub-Engine-Preview
