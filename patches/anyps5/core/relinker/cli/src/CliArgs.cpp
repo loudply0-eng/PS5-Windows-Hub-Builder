@@ -257,13 +257,33 @@ Args ParseArgs(int argc, char* argv[]) {
     if (args.skipSceModule && !args.executables.empty())
         throw std::runtime_error("--executable conflicts with --skip-sce-module");
 
+    if (!args.app0PackagePath.empty()) {
+        if (args.outputPath.empty() && !args.inputPath.empty()) {
+            // With --app0-pkg the first positional path is the output executable.
+            args.outputPath = args.inputPath;
+            args.inputPath = args.app0PackagePath;
+        } else if (args.inputPath.empty()) {
+            args.inputPath = args.app0PackagePath;
+        } else {
+            const auto input = std::filesystem::absolute(Io::NativePath(args.inputPath)).lexically_normal();
+            const auto package = std::filesystem::absolute(Io::NativePath(args.app0PackagePath)).lexically_normal();
+            if (input != package)
+                throw std::runtime_error("When --app0-pkg is supplied, the positional input must be the same package or omitted");
+        }
+    }
+
     if (!args.app0PackagePath.empty() && !args.toWindows)
         throw std::runtime_error("--app0-pkg currently requires --windows");
     if (!args.app0PackagePath.empty() && !args.autorun)
         throw std::runtime_error("--app0-pkg currently requires --autorun");
+    if (!args.app0PackagePath.empty() && args.dryRun)
+        throw std::runtime_error("--app0-pkg cannot be used with --dry-run");
     if (!args.app0PackagePath.empty()) {
-        const auto extension = Io::Utf8Path(Io::NativePath(args.app0PackagePath).extension());
-        if (extension != ".pkg" && extension != ".fpkg" && extension != ".PKG" && extension != ".FPKG")
+        auto extension = Io::Utf8Path(Io::NativePath(args.app0PackagePath).extension());
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char value) {
+            return static_cast<char>(value >= 'A' && value <= 'Z' ? value + ('a' - 'A') : value);
+        });
+        if (extension != ".pkg" && extension != ".fpkg")
             throw std::runtime_error("--app0-pkg must reference a .pkg or .fpkg file");
         if (!std::filesystem::is_regular_file(Io::NativePath(args.app0PackagePath)))
             throw std::runtime_error("--app0-pkg file does not exist");
