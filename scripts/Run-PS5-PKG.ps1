@@ -52,7 +52,7 @@ try {
     }
 
     $gameName = [System.IO.Path]::GetFileNameWithoutExtension($package)
-    $safeName = [regex]::Replace($gameName, '[^A-Za-z0-9._-]', '_').Trim(' ', '.')
+    $safeName = [regex]::Replace($gameName, '[^A-Za-z0-9._-]', '_').Trim([char[]]@(' ', '.'))
     if ([string]::IsNullOrWhiteSpace($safeName)) { $safeName = "PS5-Game" }
 
     $gamesRoot = Join-Path $PSScriptRoot "Games"
@@ -114,6 +114,6 @@ try {
     exit $process.ExitCode
 }
 catch {
-    Write-Error $_
+    Write-Host "ERROR: $_" -ForegroundColor Red
     exit 1
 }
