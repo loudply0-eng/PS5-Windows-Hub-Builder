@@ -244,6 +244,18 @@ void CopyPackageRuntimeDependencies(const std::filesystem::path& outputPath) {
         std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, error);
         if (error) throw Domain::RelinkerException("Cannot copy package runtime component " + Io::Utf8Path(source) + ": " + error.message());
     }
+    // The ABRJ provider is built with the pinned MinGW UCRT64 toolchain.
+    // Ship its C++ runtime DLLs beside a converted executable as well.
+    for (const auto name : {L"libstdc++-6.dll", L"libgcc_s_seh-1.dll",
+                            L"libwinpthread-1.dll", L"libatomic-1.dll"}) {
+        const auto source = sourceDirectory / name;
+        if (!std::filesystem::is_regular_file(source)) continue;
+        const auto destination = outputDirectory / name;
+        if (std::filesystem::absolute(source).lexically_normal() == std::filesystem::absolute(destination).lexically_normal()) continue;
+        std::error_code error;
+        std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, error);
+        if (error) throw Domain::RelinkerException("Cannot copy MinGW runtime dependency " + Io::Utf8Path(source) + ": " + error.message());
+    }
 }
 #endif
 
