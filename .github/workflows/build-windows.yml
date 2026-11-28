@@ -82,9 +82,13 @@ jobs:
           cp patches/anyps5/core/libs/prx/libc/src/AppArchive.cpp upstream/core/libs/prx/libc/src/AppArchive.cpp
           cp patches/anyps5/core/libs/prx/libc/src/FileAndHeap.cpp upstream/core/libs/prx/libc/src/FileAndHeap.cpp
           cp patches/anyps5/core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp upstream/core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp
+          cp patches/anyps5/core/relinker/cli/include/Cli.hpp upstream/core/relinker/cli/include/Cli.hpp
+          cp patches/anyps5/core/relinker/cli/src/CliArgs.cpp upstream/core/relinker/cli/src/CliArgs.cpp
+          cp patches/anyps5/core/relinker/cli/src/Autorun.cpp upstream/core/relinker/cli/src/Autorun.cpp
+          cp patches/anyps5/core/relinker/main.cpp upstream/core/relinker/main.cpp
           git -C upstream config user.name "PS5 Windows Hub Builder"
           git -C upstream config user.email "builder@users.noreply.github.com"
-          git -C upstream add core/libs/prx/libc/include/AppArchive.hpp core/libs/prx/libc/src/AppArchive.cpp core/libs/prx/libc/src/FileAndHeap.cpp core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp
+          git -C upstream add core/libs/prx/libc/include/AppArchive.hpp core/libs/prx/libc/src/AppArchive.cpp core/libs/prx/libc/src/FileAndHeap.cpp core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp core/relinker/cli/include/Cli.hpp core/relinker/cli/src/CliArgs.cpp core/relinker/cli/src/Autorun.cpp core/relinker/main.cpp
           git -C upstream commit -m "Add source-backed ABRJ PKG/FPKG app0 provider"
           echo "Verified and patched AnyPS5 v0.1.5 source: $actual"
 
