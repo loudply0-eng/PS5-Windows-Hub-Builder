@@ -103,6 +103,7 @@ jobs:
             printf '%s\n' "$(cygpath -w "$git_root/cmd")" >> "$GITHUB_PATH"
             export PATH="$git_root/usr/bin:$git_root/cmd:$PATH"
           fi
+          found_cert=0
           for cert in \
             "$git_root/ucrt64/etc/ssl/certs/ca-bundle.crt" \
             "$git_root/mingw64/etc/ssl/certs/ca-bundle.crt" \
@@ -110,9 +111,14 @@ jobs:
             if [[ -f "$cert" ]]; then
               printf 'SSL_CERT_FILE=%s\n' "$(cygpath -m "$cert")" >> "$GITHUB_ENV"
               echo "Using Git for Windows CA bundle: $cert"
+              found_cert=1
               break
             fi
           done
+          if [[ "$found_cert" -ne 1 ]]; then
+            echo "::error::Git for Windows CA bundle was not found"
+            exit 1
+          fi
           python_path="$(command -v python)"
           test -n "$python_path"
           echo "Python: $python_path"
@@ -186,7 +192,7 @@ jobs:
           (cd dist && sha256sum pkg-to-anyps5.exe Run-PS5-PKG.ps1 Run-PS5-PKG.cmd AnyPS5-runtime/core/relinker/relinker.exe AnyPS5-runtime/core/libs/libs/* *.tar.gz > SHA256SUMS.txt)
 
       - name: Upload AnyPS5 PKG Windows package
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: PS5-Windows-Hub-PKG-Preview
