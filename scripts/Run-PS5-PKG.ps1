@@ -105,7 +105,15 @@ try {
     }
 
     $app = Join-Path $output "app.exe"
+    $sourceEboot = Join-Path $output "source\eboot.bin"
+    $app0 = Join-Path $output "app0"
     $gameLibs = Join-Path $output "libs"
+    if (-not (Test-Path -LiteralPath $sourceEboot -PathType Leaf)) {
+        throw "The PKG converter did not produce source/eboot.bin."
+    }
+    if (-not (Test-Path -LiteralPath $app0 -PathType Container)) {
+        throw "The PKG converter did not produce the app0 game-data directory."
+    }
     if (-not (Test-Path -LiteralPath $app -PathType Leaf)) {
         throw "The relinker completed without producing app.exe."
     }
