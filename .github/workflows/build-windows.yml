@@ -45,13 +45,17 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Build shared Kraken decoder plugin
+        shell: pwsh
         run: |
-          set -euo pipefail
-          dotnet publish native/kraken/ABRJKrakenDecoder.csproj \
-            -c Release -r win-x64 \
-            -p:NativeLib=Shared -p:SelfContained=true \
+          $ErrorActionPreference = 'Stop'
+          dotnet --info
+          dotnet publish native/kraken/ABRJKrakenDecoder.csproj `
+            -c Release -r win-x64 `
+            -p:NativeLib=Shared -p:SelfContained=true `
             -o dist-kraken
-          test -f dist-kraken/ABRJKrakenDecoder.dll
+          if (-not (Test-Path 'dist-kraken/ABRJKrakenDecoder.dll')) {
+            throw 'NativeAOT did not produce ABRJKrakenDecoder.dll'
+          }
 
       - name: Build source-backed ABRJ package provider
         run: |
