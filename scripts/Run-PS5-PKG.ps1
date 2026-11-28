@@ -82,8 +82,8 @@ try {
     foreach ($relative in @("Media/Plugins", "Media/Modules")) {
         $escaped = [regex]::Escape($relative)
         if ($listing -match "(?im)^\s*\d+\s+$escaped(?:/|\s|$)") {
-            $sourceModuleDir = Join-Path (Join-Path $output "source") ($relative -replace '/', '\')
-            $cliArgs += @("--module-dir", $sourceModuleDir)
+            # The relinker resolves --module-dir relative to source/eboot.bin.
+            $cliArgs += @("--module-dir", $relative)
         }
     }
 
