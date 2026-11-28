@@ -4,9 +4,9 @@ Public, owner-triggered Windows CI for PS5 Windows Hub.
 
 ## Current workflow
 
-`.github/workflows/build-windows.yml` keeps the relinker-only regression build and, on an owner-triggered workflow run, additionally builds the complete Windows AnyPS5 relinker + system PRX library set and a separate PKG preparation tool.
+`.github/workflows/build-windows.yml` keeps the relinker-only regression build and additionally builds the complete Windows AnyPS5 relinker + system PRX library set and a separate PKG preparation tool.
 
-- Trigger: manual `workflow_dispatch`
+- Trigger: owner-authored pull requests to `main` and manual `workflow_dispatch`
 - Runner: GitHub-hosted Windows runner
 - Toolchain: MSYS2 UCRT64 / MinGW-w64
 - Upstream source: public AnyPS5 tag v0.1.5, pinned to commit `62bd7dd61e2b8a7a59262c4c145edff549bae5b9`
@@ -18,7 +18,7 @@ Only the GitHub account `loudply0-eng` can start this workflow in this repositor
 
 ## Important limitation
 
-The pull-request CI validates the relinker-only toolchain. The manually triggered full preview adds AnyPS5's Windows system PRX libraries and a separate package converter. The converter accepts only readable debug FIH/NAPS packages: encrypted retail PFS and encrypted SELF are refused, and Kraken tANS/RLE/recursive modes are not supported. It extracts game files into a per-title working directory before relinking. The generated `app.exe` is a native conversion, not a guarantee of game compatibility; unsupported system APIs, graphics and title-specific assumptions can still stop a game.
+The pull-request and manual CI validate the relinker-only toolchain, the full Windows system-library build and the separate package converter. A successful run uploads a 14-day PKG-preview artifact. The converter accepts only readable debug FIH/NAPS packages: encrypted retail PFS and encrypted SELF are refused, and Kraken tANS/RLE/recursive modes are not supported. It extracts game files into a per-title working directory before relinking. The generated `app.exe` is a native conversion, not a guarantee of game compatibility; unsupported system APIs, graphics and title-specific assumptions can still stop a game.
 
 ## Upstream and license
 
