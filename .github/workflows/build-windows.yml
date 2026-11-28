@@ -27,6 +27,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install .NET 10 NativeAOT toolchain
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build shared Kraken decoder plugin
+        run: |
+          set -euo pipefail
+          dotnet publish native/kraken/ABRJKrakenDecoder.csproj \
+            -c Release -r win-x64 \
+            -p:NativeLib=Shared -p:SelfContained=true \
+            -o dist-kraken
+          test -f dist-kraken/ABRJKrakenDecoder.dll
+
       - name: Install pinned MSYS2 toolchain environment
         uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
         with:
@@ -38,6 +52,14 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
+
+      - name: Build source-backed ABRJ package provider
+        run: |
+          set -euo pipefail
+          cmake -S vendor/abrj -B build-package-provider -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-package-provider --parallel 2
+          test -f build-package-provider/ABRJPackageProvider.dll
 
       - name: Fetch upstream AnyPS5 source at fixed release
         run: |
@@ -73,20 +95,28 @@ jobs:
         run: |
           set -euo pipefail
           test -f build-relinker/core/relinker/relinker.exe
+          test -f build-package-provider/ABRJPackageProvider.dll
+          test -f dist-kraken/ABRJKrakenDecoder.dll
           mkdir -p dist
           cp build-relinker/core/relinker/relinker.exe dist/relinker.exe
+          cp build-package-provider/ABRJPackageProvider.dll dist/
+          cp dist-kraken/ABRJKrakenDecoder.dll dist/
           cp upstream/LICENSE dist/LICENSE-AnyPS5.txt
+          cp licenses/ProsperoPkgTool-MIT.txt dist/
           git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-source.zip HEAD
+          git archive --format=zip --output=dist/PS5-Windows-Hub-Builder-source.zip HEAD
           printf '%s\n' \
-            'PS5 Windows Hub - engine build preview' \
-            'Build scope: AnyPS5 relinker-only (not the complete game runtime)' \
+            'PS5 Windows Hub - package-provider integration preview' \
+            'Build scope: AnyPS5 relinker-only plus standalone ABRJ package-provider DLL' \
+            'AnyPS5 app0-provider hooks, stdio/mmap integration and real-game boot are not complete.' \
             'Upstream: https://github.com/boykopovar/AnyPS5' \
             'Upstream tag: v0.1.5' \
             'Upstream commit: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
-            'License: GPL-2.0-only' \
-            'The matching upstream source archive and license are included.' \
+            'AnyPS5 license: GPL-2.0-only' \
+            'Kraken decoder license: MIT (notice included).' \
+            'Both corresponding source archives and applicable license notices are included.' \
             > dist/BUILD-INFO.txt
-          sha256sum dist/relinker.exe dist/AnyPS5-v0.1.5-source.zip > dist/SHA256SUMS.txt
+          sha256sum dist/* > dist/SHA256SUMS.txt
 
       - name: Upload Windows build artifact
         if: github.event_name == 'workflow_dispatch'
