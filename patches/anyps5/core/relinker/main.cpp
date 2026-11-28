@@ -13,11 +13,17 @@
 #include <codegen/CodegenException.hpp>
 #include <relinker/patching/GamePatch.hpp>
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <random>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -35,6 +41,212 @@ int _dowildcard = 0;
 
 namespace {
 
+#ifdef _WIN32
+class PackageProvider final {
+public:
+    using OpenFunction = void* (__cdecl*)(const char*, char*, std::uint64_t);
+    using CloseFunction = void (__cdecl*)(void*);
+    using StatFunction = std::int32_t (__cdecl*)(void*, const char*, std::uint64_t*, std::uint32_t*, std::uint64_t*, char*, std::uint64_t);
+    using ListCountFunction = std::int32_t (__cdecl*)(void*, const char*, std::uint64_t*, char*, std::uint64_t);
+    using ListItemFunction = std::int32_t (__cdecl*)(void*, const char*, std::uint64_t, char*, std::uint64_t, std::uint32_t*, std::uint64_t*, std::uint64_t*, char*, std::uint64_t);
+    using ReadAtFunction = std::int32_t (__cdecl*)(void*, std::uint64_t, std::uint64_t, std::uint8_t*, std::uint64_t, std::uint64_t*, char*, std::uint64_t);
+    using AbiVersionFunction = std::uint32_t (__cdecl*)();
+
+    struct Entry { std::string name; std::uint64_t id{0}; std::uint64_t size{0}; bool directory{false}; };
+
+    explicit PackageProvider(const std::string& packagePathUtf8) {
+        std::vector<wchar_t> executable(32768, L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+        if (length == 0 || length >= executable.size())
+            throw Domain::RelinkerException("Cannot resolve the relinker executable directory.");
+        const auto libraryPath = std::filesystem::path(std::wstring(executable.data(), length)).parent_path() / L"ABRJPackageProvider.dll";
+        module_ = LoadLibraryExW(libraryPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (!module_) throw Domain::RelinkerException("ABRJPackageProvider.dll is missing beside relinker.exe: " + Io::Utf8Path(libraryPath));
+        const auto get = [&](const char* name) -> FARPROC {
+            const auto address = GetProcAddress(module_, name);
+            if (!address) throw Domain::RelinkerException(std::string("ABRJPackageProvider.dll lacks export ") + name);
+            return address;
+        };
+        abiVersion_ = reinterpret_cast<AbiVersionFunction>(get("abrj_package_abi_version"));
+        open_ = reinterpret_cast<OpenFunction>(get("abrj_package_open_utf8"));
+        close_ = reinterpret_cast<CloseFunction>(get("abrj_package_close"));
+        stat_ = reinterpret_cast<StatFunction>(get("abrj_package_stat"));
+        listCount_ = reinterpret_cast<ListCountFunction>(get("abrj_package_list_count"));
+        listItem_ = reinterpret_cast<ListItemFunction>(get("abrj_package_list_item"));
+        readAt_ = reinterpret_cast<ReadAtFunction>(get("abrj_package_read_at"));
+        if (abiVersion_() != 1) throw Domain::RelinkerException("ABRJ package-provider ABI version mismatch.");
+        std::array<char, 2048> error{};
+        handle_ = open_(packagePathUtf8.c_str(), error.data(), error.size());
+        if (!handle_) throw Domain::RelinkerException(std::string("Cannot open PS5 PKG/FPKG: ") + error.data());
+    }
+
+    PackageProvider(const PackageProvider&) = delete;
+    PackageProvider& operator=(const PackageProvider&) = delete;
+    ~PackageProvider() { if (handle_ && close_) close_(handle_); if (module_) FreeLibrary(module_); }
+
+    std::optional<Entry> Stat(std::string_view path) const {
+        std::string terminated(path);
+        std::uint64_t id = 0, size = 0;
+        std::uint32_t kind = 0;
+        std::array<char, 2048> error{};
+        const auto status = stat_(handle_, terminated.c_str(), &id, &kind, &size, error.data(), error.size());
+        if (status < 0) throw Domain::RelinkerException(std::string("PKG stat failed: ") + error.data());
+        if (status == 0) return std::nullopt;
+        if (kind != 1 && kind != 2) throw Domain::RelinkerException("Package provider returned an unknown entry kind.");
+        return Entry{terminated, id, size, kind == 2};
+    }
+
+    std::vector<Entry> List(std::string_view directory) const {
+        std::string terminated(directory);
+        std::uint64_t count = 0;
+        std::array<char, 2048> error{};
+        if (listCount_(handle_, terminated.c_str(), &count, error.data(), error.size()) != 0)
+            throw Domain::RelinkerException(std::string("PKG directory listing failed: ") + error.data());
+        if (count > 250000) throw Domain::RelinkerException("PKG directory exceeds the 250,000-entry safety limit.");
+        std::vector<Entry> result;
+        result.reserve(static_cast<std::size_t>(count));
+        for (std::uint64_t index = 0; index < count; ++index) {
+            std::array<char, 4096> name{};
+            std::uint32_t kind = 0;
+            std::uint64_t id = 0, size = 0;
+            if (listItem_(handle_, terminated.c_str(), index, name.data(), name.size(), &kind, &id, &size, error.data(), error.size()) != 0)
+                throw Domain::RelinkerException(std::string("PKG directory entry read failed: ") + error.data());
+            if (kind != 1 && kind != 2) throw Domain::RelinkerException("PKG directory returned an unknown entry kind.");
+            result.push_back({name.data(), id, size, kind == 2});
+        }
+        return result;
+    }
+
+    std::vector<std::uint8_t> Read(const Entry& entry, const std::uint64_t maximumBytes) const {
+        if (entry.directory) throw Domain::RelinkerException("Cannot read a directory as a package file.");
+        if (entry.size == 0 || entry.size > maximumBytes ||
+            entry.size > static_cast<std::uint64_t>((std::numeric_limits<std::size_t>::max)()))
+            throw Domain::RelinkerException("PKG file is empty or exceeds the per-file memory limit: " + entry.name);
+        std::vector<std::uint8_t> output(static_cast<std::size_t>(entry.size));
+        constexpr std::size_t chunkBytes = 1024 * 1024;
+        std::size_t completed = 0;
+        std::array<char, 2048> error{};
+        while (completed < output.size()) {
+            const auto requested = std::min(chunkBytes, output.size() - completed);
+            std::uint64_t read = 0;
+            if (readAt_(handle_, entry.id, completed, output.data() + completed, requested,
+                    &read, error.data(), error.size()) != 0)
+                throw Domain::RelinkerException(std::string("PKG range read failed for ") + entry.name + ": " + error.data());
+            if (read != requested) throw Domain::RelinkerException("PKG returned a short read for " + entry.name);
+            completed += requested;
+        }
+        return output;
+    }
+
+private:
+    HMODULE module_{nullptr};
+    void* handle_{nullptr};
+    AbiVersionFunction abiVersion_{nullptr};
+    OpenFunction open_{nullptr};
+    CloseFunction close_{nullptr};
+    StatFunction stat_{nullptr};
+    ListCountFunction listCount_{nullptr};
+    ListItemFunction listItem_{nullptr};
+    ReadAtFunction readAt_{nullptr};
+};
+
+bool IsElf(std::span<const std::uint8_t> bytes) {
+    return bytes.size() >= 4 && bytes[0] == 0x7f && bytes[1] == 'E' && bytes[2] == 'L' && bytes[3] == 'F';
+}
+bool IsSelf(std::span<const std::uint8_t> bytes) {
+    return bytes.size() >= 4 && bytes[0] == 0x7f && bytes[1] == 'S' && bytes[2] == 'C' && bytes[3] == 'E';
+}
+
+struct PackageInput {
+    std::filesystem::path ExecutablePath;
+    std::vector<std::uint8_t> Executable;
+    Cli::NativeModules Modules;
+    std::optional<std::vector<std::uint8_t>> Icon;
+};
+
+PackageInput ReadPackageInput(const Cli::Args& args) {
+    if (!args.toWindows) throw Domain::RelinkerException("Direct PKG input is supported only for Windows output.");
+    if (args.skipSceModule || !args.executables.empty() || !args.moduleDirectories.empty() || !args.excludedSceModules.empty())
+        throw Domain::RelinkerException("Direct PKG input currently discovers standard module directories automatically; custom module overrides are not supported.");
+    const auto packagePath = Io::NativePath(args.app0PackagePath);
+    PackageProvider provider(Io::Utf8Path(packagePath));
+    const auto ebootInfo = provider.Stat("eboot.bin");
+    if (!ebootInfo || ebootInfo->directory) throw Domain::RelinkerException("The package has no root app0/eboot.bin.");
+    auto eboot = provider.Read(*ebootInfo, 512ull * 1024 * 1024);
+    if (!IsElf(eboot)) {
+        if (IsSelf(eboot)) throw Domain::RelinkerException("This eboot.bin is a SELF container. Direct relinking currently requires an unwrapped ELF; SELF decryption/unwrapping is not implemented.");
+        throw Domain::RelinkerException("The package eboot.bin is not an ELF executable.");
+    }
+
+    PackageInput result;
+    result.Modules.Root = packagePath;
+    result.Modules.Root += "!";
+    result.ExecutablePath = result.Modules.Root / "eboot.bin";
+    result.Executable = std::move(eboot);
+
+    const std::array<std::string_view, 3> standardDirectories{"sce_module", "sce_modules", "prx"};
+    std::uint64_t totalModuleBytes = 0;
+    bool foundDirectory = false;
+    for (const auto directory : standardDirectories) {
+        const auto directoryInfo = provider.Stat(directory);
+        if (!directoryInfo) continue;
+        if (!directoryInfo->directory) throw Domain::RelinkerException("Standard module path is not a directory: " + std::string(directory));
+        foundDirectory = true;
+        const auto children = provider.List(directory);
+        const auto hostDirectory = result.Modules.Root / Io::NativePath(std::string(directory));
+        result.Modules.Directories.push_back(hostDirectory);
+        if (directory == "sce_module" || directory == "sce_modules") result.Modules.RuntimeDirectories.push_back(hostDirectory);
+
+        for (const auto& child : children) {
+            if (child.directory || child.size == 0 || child.size > 256ull * 1024 * 1024) continue;
+            const auto relative = std::string(directory) + "/" + child.name;
+            const auto fileInfo = provider.Stat(relative);
+            if (!fileInfo || fileInfo->directory) continue;
+            auto bytes = provider.Read(*fileInfo, 256ull * 1024 * 1024);
+            if (!IsElf(bytes)) {
+                if (IsSelf(bytes)) std::cout << "Skipping SELF module (not decrypted): " << relative << '\n';
+                continue;
+            }
+            if (bytes.size() > 1024ull * 1024 * 1024 - totalModuleBytes)
+                throw Domain::RelinkerException("Title modules exceed the 1 GiB aggregate memory safety limit.");
+            totalModuleBytes += bytes.size();
+            Relinker::GuestModuleInput module;
+            module.Path = hostDirectory / Io::NativePath(child.name);
+            module.Bytes = std::move(bytes);
+            result.Modules.Modules.push_back(std::move(module));
+        }
+    }
+    if (!foundDirectory) throw Domain::RelinkerException("No sce_module, sce_modules or prx directory was found in this package.");
+    if (result.Modules.Modules.empty()) throw Domain::RelinkerException("No unwrapped ELF modules were found in the package's standard module directories.");
+
+    if (const auto icon = provider.Stat("sce_sys/icon0.png"); icon && !icon->directory && icon->size <= 32ull * 1024 * 1024)
+        result.Icon = provider.Read(*icon, 32ull * 1024 * 1024);
+
+    std::cout << "PKG input: " << Io::Utf8Path(packagePath) << '\n'
+              << "Direct ELF modules prepared: " << result.Modules.Modules.size() << '\n'
+              << "Original PKG remains read-only; no complete app0 extraction was performed.\n";
+    return result;
+}
+
+void CopyPackageRuntimeDependencies(const std::filesystem::path& outputPath) {
+    std::vector<wchar_t> executable(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    if (length == 0 || length >= executable.size())
+        throw Domain::RelinkerException("Cannot resolve the relinker folder for the package runtime dependencies.");
+    const auto sourceDirectory = std::filesystem::path(std::wstring(executable.data(), length)).parent_path();
+    const auto outputDirectory = std::filesystem::absolute(outputPath).parent_path();
+    for (const auto name : {L"ABRJPackageProvider.dll", L"ABRJKrakenDecoder.dll"}) {
+        const auto source = sourceDirectory / name;
+        const auto destination = outputDirectory / name;
+        if (!std::filesystem::is_regular_file(source)) throw Domain::RelinkerException("Required package runtime component is missing: " + Io::Utf8Path(source));
+        if (std::filesystem::absolute(source).lexically_normal() == std::filesystem::absolute(destination).lexically_normal()) continue;
+        std::error_code error;
+        std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, error);
+        if (error) throw Domain::RelinkerException("Cannot copy package runtime component " + Io::Utf8Path(source) + ": " + error.message());
+    }
+}
+#endif
+
 struct ConvertedExecutable {
     std::string InputPath;
     std::string OutputPath;
@@ -46,22 +258,40 @@ struct ConvertedExecutable {
     std::optional<std::uint64_t> LinuxBase;
 };
 
-ConvertedExecutable Convert(const Cli::Args& args, const std::string& inputPath, const std::string& absPath, const bool mainExecutable, const std::string& targetName, const std::vector<Relinker::GamePatch::PatchEntry>& patches, Cli::ConsoleProgress& progress) {
+ConvertedExecutable Convert(const Cli::Args& args, const std::string& inputPath, const std::string& absPath, const bool mainExecutable, const std::string& targetName, const std::vector<Relinker::GamePatch::PatchEntry>& patches, Cli::ConsoleProgress& progress
+#ifdef _WIN32
+    , PackageInput* packageInput = nullptr
+#endif
+) {
     Io::FileReader fileReader;
     Relinker::ConversionInput input;
-    Relinker::ElfReader(fileReader.ReadPrefix(inputPath, 0x40)).ValidateMagic();
-    input.Executable = fileReader.Read(inputPath);
-    input.InputPath = std::filesystem::absolute(Io::NativePath(inputPath)).lexically_normal();
-    input.OutputPath = Io::NativePath(absPath);
     Cli::NativeModules modules;
-    if (!args.skipSceModule) {
-        modules = Cli::ReadModules(std::filesystem::absolute(Io::NativePath(args.inputPath)).lexically_normal(), Io::NativePath(args.sceModulePath), args.excludedSceModules, args.moduleDirectories);
-        input.ModuleRoot = modules.Root;
-        input.Modules = std::move(modules.Modules);
-        input.RuntimeDirectories = modules.RuntimeDirectories;
+#ifdef _WIN32
+    if (packageInput != nullptr) {
+        input.Executable = std::move(packageInput->Executable);
+        if (!IsElf(input.Executable)) throw Domain::RelinkerException("Package executable changed after ELF validation.");
+        input.InputPath = packageInput->ExecutablePath;
+        input.ModuleRoot = packageInput->Modules.Root;
+        input.Modules = std::move(packageInput->Modules.Modules);
+        input.RuntimeDirectories = std::move(packageInput->Modules.RuntimeDirectories);
+        if (packageInput->Icon) input.Icon = std::move(packageInput->Icon);
+        modules.Root = input.ModuleRoot;
+    } else
+#endif
+    {
+        Relinker::ElfReader(fileReader.ReadPrefix(inputPath, 0x40)).ValidateMagic();
+        input.Executable = fileReader.Read(inputPath);
+        input.InputPath = std::filesystem::absolute(Io::NativePath(inputPath)).lexically_normal();
+        if (!args.skipSceModule) {
+            modules = Cli::ReadModules(std::filesystem::absolute(Io::NativePath(args.inputPath)).lexically_normal(), Io::NativePath(args.sceModulePath), args.excludedSceModules, args.moduleDirectories);
+            input.ModuleRoot = modules.Root;
+            input.Modules = std::move(modules.Modules);
+            input.RuntimeDirectories = modules.RuntimeDirectories;
+        }
+        const auto iconPath = Io::NativePath(args.inputPath).parent_path() / "sce_sys" / "icon0.png";
+        if (args.toWindows && std::filesystem::exists(iconPath)) input.Icon = fileReader.Read(Io::Utf8Path(iconPath));
     }
-    const auto iconPath = Io::NativePath(args.inputPath).parent_path() / "sce_sys" / "icon0.png";
-    if (args.toWindows && std::filesystem::exists(iconPath)) input.Icon = fileReader.Read(Io::Utf8Path(iconPath));
+    input.OutputPath = Io::NativePath(absPath);
     Relinker::ConversionOptions options;
     options.Target = args.toWindows ? Relinker::TargetSystem::Windows : args.toMacos ? Relinker::TargetSystem::MacOs : Relinker::TargetSystem::Linux;
     options.ToIntel = args.toIntel;
@@ -87,7 +317,12 @@ ConvertedExecutable Convert(const Cli::Args& args, const std::string& inputPath,
     progress.IncludeFile(Io::Utf8Path(input.OutputPath));
     for (const auto& module : input.Modules) progress.IncludeFile(Io::Utf8Path(module.Path));
     auto converted = Relinker::Conversion(progress).Convert(std::move(input), options);
-    if (!args.skipSceModule) Cli::ReportUnconvertedNeeded(modules, converted.Analysis.DynamicSection.NeededLibraries, args.toWindows, std::cout);
+#ifdef _WIN32
+    if (!args.skipSceModule && packageInput == nullptr)
+#else
+    if (!args.skipSceModule)
+#endif
+        Cli::ReportUnconvertedNeeded(modules, converted.Analysis.DynamicSection.NeededLibraries, args.toWindows, std::cout);
     return {inputPath, absPath, std::move(converted.Analysis), std::move(converted.Modules), std::move(converted.Executable), std::move(converted.WindowsDiagnostics), std::move(converted.AppliedPatches), converted.LinuxBase};
 }
 
@@ -283,6 +518,13 @@ int Run(const int argc, char* argv[]) {
     Cli::ConsoleProgress progress(std::cout);
     try {
         if (!args.verifyPatchesPath.empty()) return RunVerifyPatches(args);
+#ifdef _WIN32
+        const bool packageMode = !args.app0PackagePath.empty();
+        std::optional<PackageInput> packageInput;
+        if (packageMode) packageInput = ReadPackageInput(args);
+#else
+        constexpr bool packageMode = false;
+#endif
         auto extension = Io::Utf8Path(Io::NativePath(args.outputPath).extension());
         for (auto& character : extension) if (character >= 'A' && character <= 'Z') character = static_cast<char>(character + ('a' - 'A'));
         if (!args.toWindows && !args.toMacos && extension == ".exe") std::cerr << "WARNING: Output filename ends with .exe, but --windows was not specified. The output will be a Linux ELF executable.\n";
@@ -325,7 +567,11 @@ int Run(const int argc, char* argv[]) {
         }
 
         const auto patches = LoadPatches(args);
+#ifdef _WIN32
+        const std::string mainTarget = packageMode ? "eboot.bin" : Io::Utf8Path(Io::NativePath(args.inputPath).filename());
+#else
         const std::string mainTarget = Io::Utf8Path(Io::NativePath(args.inputPath).filename());
+#endif
         progress.IncludeFile(args.inputPath);
         progress.IncludeFile(absPath);
         for (const auto& extra : extraExecutables) {
@@ -333,7 +579,16 @@ int Run(const int argc, char* argv[]) {
             progress.IncludeFile(Io::Utf8Path(extra.Output));
         }
         std::vector<ConvertedExecutable> executables;
+#ifdef _WIN32
+        if (packageMode) {
+            const auto packageInputPath = Io::Utf8Path(packageInput->ExecutablePath);
+            executables.push_back(Convert(args, packageInputPath, absPath, true, mainTarget, patches, progress, &*packageInput));
+        } else {
+            executables.push_back(Convert(args, args.inputPath, absPath, true, mainTarget, patches, progress));
+        }
+#else
         executables.push_back(Convert(args, args.inputPath, absPath, true, mainTarget, patches, progress));
+#endif
         for (const auto& [executable, relative, input, output] : extraExecutables) {
             std::cout << "Executable: " << relative.generic_string() << '\n';
             auto converted = Convert(args, Io::Utf8Path(input), Io::Utf8Path(output), false, relative.generic_string(), patches, progress);
@@ -364,8 +619,12 @@ int Run(const int argc, char* argv[]) {
         if (!manifestPath.empty()) manifestText = Relinker::GamePatch::WriteManifest(appliedPatches, mainTarget, Io::Utf8Path(patchFile), executables.front().LinuxBase);
 
         const Elfpatcher::Linux::LinuxDesktopEntryWriter desktopEntryWriter;
+#ifdef _WIN32
+        const auto metadataRoot = packageMode ? std::filesystem::path{} : Io::NativePath(args.inputPath).parent_path() / "sce_sys";
+#else
         const auto metadataRoot = Io::NativePath(args.inputPath).parent_path() / "sce_sys";
-        const auto desktopEntry = args.toWindows || args.toMacos ? std::nullopt : desktopEntryWriter.Prepare(metadataRoot, Io::NativePath(absPath));
+#endif
+        const auto desktopEntry = args.toWindows || args.toMacos || metadataRoot.empty() ? std::nullopt : desktopEntryWriter.Prepare(metadataRoot, Io::NativePath(absPath));
         std::vector<std::filesystem::path> metadataInputs;
         if (args.toWindows || desktopEntry) metadataInputs.push_back(metadataRoot / "icon0.png");
         if (desktopEntry) metadataInputs.push_back(metadataRoot / "param.json");
@@ -378,8 +637,12 @@ int Run(const int argc, char* argv[]) {
                 if (std::filesystem::exists(input) && SameOutputFile(input, path))
                     throw Domain::RelinkerException(std::string(kind) + " output would overwrite input metadata: " + Io::Utf8Path(path));
             for (const auto& executable : executables)
-                if (SameOutputFile(Io::NativePath(executable.InputPath), path))
+                if (!packageMode && SameOutputFile(Io::NativePath(executable.InputPath), path))
                     throw Domain::RelinkerException(std::string(kind) + " output would overwrite the input executable: " + Io::Utf8Path(path));
+#ifdef _WIN32
+            if (packageMode && SameOutputFile(Io::NativePath(args.app0PackagePath), path))
+                throw Domain::RelinkerException(std::string(kind) + " output would overwrite the original PKG/FPKG: " + Io::Utf8Path(path));
+#endif
             for (const auto& artifact : guestArtifacts)
                 if (SameOutputFile(artifact.SourcePath, path))
                     throw Domain::RelinkerException(std::string(kind) + " output would overwrite an input module: " + Io::Utf8Path(path));
@@ -479,6 +742,9 @@ int Run(const int argc, char* argv[]) {
             }
         }
         if (!manifestPath.empty()) fileWriter.Write(Io::Utf8Path(manifestPath), manifestText);
+#ifdef _WIN32
+        if (packageMode) CopyPackageRuntimeDependencies(Io::NativePath(absPath));
+#endif
         progress.Finish();
         if (!manifestPath.empty()) std::cout << "Patch manifest: " << Io::Utf8Path(manifestPath) << '\n';
         if (desktopEntry) std::cout << "Desktop entry: " << Io::Utf8Path(desktopEntryWriter.Write(*desktopEntry)) << '\n';
