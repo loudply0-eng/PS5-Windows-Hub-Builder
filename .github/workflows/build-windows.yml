@@ -88,6 +88,23 @@ jobs:
           cp patches/anyps5/core/relinker/cli/src/CliArgs.cpp upstream/core/relinker/cli/src/CliArgs.cpp
           cp patches/anyps5/core/relinker/cli/src/Autorun.cpp upstream/core/relinker/cli/src/Autorun.cpp
           cp patches/anyps5/core/relinker/main.cpp upstream/core/relinker/main.cpp
+          python - <<'PY'
+          from pathlib import Path
+          path = Path("upstream/cmake/LibXml2.cmake")
+          source = path.read_text(encoding="utf-8")
+          anchor = "    add_subdirectory(${CMAKE_SOURCE_DIR}/3rdparty/libxml2 ${CMAKE_BINARY_DIR}/3rdparty/libxml2 EXCLUDE_FROM_ALL)\n"
+          fix = anchor + """    foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+                  get_target_property(libraries LibXml2 ${property})
+                  if(libraries)
+                      list(REMOVE_ITEM libraries windows_seh_personalities)
+                      set_property(TARGET LibXml2 PROPERTY ${property} "${libraries}")
+                  endif()
+              endforeach()
+          """
+          if source.count(anchor) != 1:
+              raise SystemExit("Pinned LibXml2.cmake no longer matches the expected Windows SEH export fix anchor.")
+          path.write_text(source.replace(anchor, fix, 1), encoding="utf-8", newline="\n")
+          PY
           git -C upstream config user.name "PS5 Windows Hub Builder"
           git -C upstream config user.email "builder@users.noreply.github.com"
           git -C upstream add core/libs/prx/libc/include/AppArchive.hpp core/libs/prx/libc/src/AppArchive.cpp core/libs/prx/libc/src/FileAndHeap.cpp core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp core/relinker/cli/include/Cli.hpp core/relinker/cli/src/CliArgs.cpp core/relinker/cli/src/Autorun.cpp core/relinker/main.cpp
