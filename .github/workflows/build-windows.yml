@@ -35,6 +35,8 @@ jobs:
           install: >-
             git
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-lld
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
@@ -217,6 +219,8 @@ jobs:
           install: >-
             git
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-lld
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
@@ -291,9 +295,19 @@ jobs:
           git -C upstream commit -m "Add read-only ABRJ PKG/FPKG archive backend"
           echo "Patched KytyPS5 source at pinned commit 61db2f8874d4a94fd2908a87cefa973ddc48ef6e"
 
-      - name: Expose MSYS2 CMake, Ninja and runtime paths
+      - name: Verify pinned MSYS2 Clang 22+ and expose runtime paths
         shell: msys2 {0}
         run: |
+          set -euo pipefail
+          compiler="$(cygpath -w /ucrt64/bin/clang-cl.exe)"
+          linker="$(cygpath -w /ucrt64/bin/lld-link.exe)"
+          version="$(clang-cl --version | sed -n '1s/.*version \\([0-9][0-9]*\\).*/\\1/p')"
+          test -n "$version"
+          test "$version" -ge 22
+          clang-cl --version
+          lld-link --version
+          echo "KYTY_CLANG_CL=$compiler" >> "$GITHUB_ENV"
+          echo "KYTY_LLD_LINK=$linker" >> "$GITHUB_ENV"
           echo "UCRT_BIN=$(cygpath -w /ucrt64/bin)" >> "$GITHUB_ENV"
           echo "$(cygpath -w /ucrt64/bin)" >> "$GITHUB_PATH"
 
@@ -304,10 +318,16 @@ jobs:
           glslang_validator="$(cygpath -u "$KYTY_GLSLANG_VALIDATOR")"
           test -x "$glslang_validator"
           "$glslang_validator" --version
+          compiler="$(cygpath -u "$KYTY_CLANG_CL")"
+          linker="$(cygpath -u "$KYTY_LLD_LINK")"
+          test -x "$compiler"
+          test -x "$linker"
+          "$compiler" --version
           cmake -S upstream -B build-kyty -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=gcc \
-            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_C_COMPILER="$compiler" \
+            -DCMAKE_CXX_COMPILER="$compiler" \
+            -DCMAKE_LINKER="$linker" \
             -DKYTY_GLSLANG_VALIDATOR:FILEPATH="$glslang_validator" \
             -DKYTY_BUILD_LAUNCHER=OFF \
             -DKYTY_BUILD_ORIGIN=Fork \
