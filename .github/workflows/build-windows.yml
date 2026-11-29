@@ -162,6 +162,8 @@ jobs:
           cp build-package-provider/ABRJPackageProvider.dll dist/runtime/
           cp dist-kraken/ABRJKrakenDecoder.dll dist/runtime/
           cp scripts/Build-And-Run-Pkg.ps1 dist/runtime/
+          cp scripts/Run-AnyPS5-PKG.ps1 dist/runtime/
+          cp scripts/Run-AnyPS5-PKG.cmd dist/runtime/
           for name in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll libatomic-1.dll; do
             if [ -f "/ucrt64/bin/$name" ]; then cp "/ucrt64/bin/$name" dist/runtime/; fi
           done
@@ -174,6 +176,7 @@ jobs:
             'PS5 Windows Hub - full AnyPS5 package-provider integration preview' \
             'Build scope: AnyPS5 full Windows runtime plus source-backed ABRJ PKG/FPKG app0 provider and Kraken decoder' \
             'Package runtime access uses ABRJ_APP0_PKG and reads the original package by range.' \
+            'Run Run-AnyPS5-PKG.cmd to choose a .pkg/.fpkg and convert/autorun through AnyPS5.' \
             'No real PS5 game boot has been verified; encrypted retail packages and unsupported SELF/codec variants remain unsupported.' \
             'Upstream: https://github.com/boykopovar/AnyPS5' \
             'Upstream tag: v0.1.5' \
