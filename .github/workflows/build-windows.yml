@@ -252,6 +252,14 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_PATH -Value $glslang
           Add-Content -Path $env:GITHUB_ENV -Value "KYTY_GLSLANG_VALIDATOR=$validator"
+          $sdkBin = $env:WindowsSdkVerBinPath
+          if (-not $sdkBin) { throw 'WindowsSdkVerBinPath is missing from the Visual Studio SDK environment.' }
+          $rc = Join-Path $sdkBin 'x64/rc.exe'
+          $mt = Join-Path $sdkBin 'x64/mt.exe'
+          if (-not (Test-Path $rc)) { throw "Windows SDK resource compiler is missing: $rc" }
+          if (-not (Test-Path $mt)) { throw "Windows SDK manifest tool is missing: $mt" }
+          Add-Content -Path $env:GITHUB_ENV -Value "KYTY_RC=$rc"
+          Add-Content -Path $env:GITHUB_ENV -Value "KYTY_MT=$mt"
           if (-not (Get-Command clang-cl.exe -ErrorAction SilentlyContinue)) {
             throw 'clang-cl.exe is missing from the Visual Studio toolchain.'
           }
@@ -320,8 +328,12 @@ jobs:
           "$glslang_validator" --version
           compiler="$(cygpath -u "$KYTY_CLANG_CL")"
           linker="$(cygpath -u "$KYTY_LLD_LINK")"
+          rc="$KYTY_RC"
+          mt="$KYTY_MT"
           test -x "$compiler"
           test -x "$linker"
+          test -f "$rc"
+          test -f "$mt"
           "$compiler" --version
           cmake -S upstream -B build-kyty -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -330,6 +342,8 @@ jobs:
             -DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc \
             -DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc \
             -DCMAKE_LINKER="$linker" \
+            -DCMAKE_RC_COMPILER:FILEPATH="$rc" \
+            -DCMAKE_MT:FILEPATH="$mt" \
             -DKYTY_GLSLANG_VALIDATOR:FILEPATH="$glslang_validator" \
             -DKYTY_BUILD_LAUNCHER=OFF \
             -DKYTY_BUILD_ORIGIN=Fork \
