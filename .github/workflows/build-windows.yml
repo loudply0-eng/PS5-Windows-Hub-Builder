@@ -293,24 +293,27 @@ jobs:
           echo "$(cygpath -w /ucrt64/bin)" >> "$GITHUB_PATH"
 
       - name: Configure KytyPS5 Windows emulator
+        shell: msys2 {0}
         run: |
-          $ErrorActionPreference = 'Stop'
-          cmake -S upstream -B build-kyty -G Ninja `
-            -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_C_COMPILER=clang-cl `
-            -DCMAKE_CXX_COMPILER=clang-cl `
-            -DKYTY_BUILD_LAUNCHER=OFF `
-            -DKYTY_BUILD_ORIGIN=Fork `
+          set -euo pipefail
+          cmake -S upstream -B build-kyty -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DKYTY_BUILD_LAUNCHER=OFF \
+            -DKYTY_BUILD_ORIGIN=Fork \
             -DKYTY_BUILD_REPOSITORY=loudply0-eng/PS5-Windows-Hub-Builder
 
       - name: Build KytyPS5 emulator and regression tests
+        shell: msys2 {0}
         run: |
-          $ErrorActionPreference = 'Stop'
+          set -euo pipefail
           cmake --build build-kyty --target kyty_emulator kyty_tests --parallel 2
 
       - name: Run KytyPS5 regression tests
+        shell: msys2 {0}
         run: |
-          $ErrorActionPreference = 'Stop'
+          set -euo pipefail
           ctest --test-dir build-kyty --output-on-failure --no-tests=error
 
       - name: Install KytyPS5 and stage package runtimes
