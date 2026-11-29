@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        shell: msys2 {0}
+        shell: pwsh
 
     steps:
       - name: Checkout builder workflow
@@ -63,6 +63,7 @@ jobs:
           }
 
       - name: Build source-backed ABRJ package provider
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           cmake -S vendor/abrj -B build-package-provider -G Ninja \
@@ -71,6 +72,7 @@ jobs:
           test -f build-package-provider/ABRJPackageProvider.dll
 
       - name: Fetch and patch upstream AnyPS5 source at fixed release
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           git clone --depth 1 --branch v0.1.5 https://github.com/boykopovar/AnyPS5.git upstream
@@ -93,6 +95,7 @@ jobs:
           echo "Verified and patched AnyPS5 v0.1.5 source: $actual"
 
       - name: Configure full AnyPS5 Windows runtime
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           cmake -S upstream -B build-anyps5 -G Ninja \
@@ -103,6 +106,7 @@ jobs:
             '-DANYPS5_AGC_EXECUTION_TESTS=F16ToF32Unpack;F64FmaSubnormals;RegistrationPrepareShutdown'
 
       - name: Verify test registration
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           python upstream/tools/check_test_registration.py build-anyps5
@@ -114,11 +118,13 @@ jobs:
           cmake --build build-anyps5 --target libs --parallel 2
 
       - name: Run AnyPS5 relinker tests
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           ctest --test-dir build-anyps5 -L relinker --output-on-failure --timeout 120 --parallel 4 --no-tests=error
 
       - name: Prepare full engine binaries, corresponding source and checksums
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           test -f build-anyps5/core/relinker/relinker.exe
