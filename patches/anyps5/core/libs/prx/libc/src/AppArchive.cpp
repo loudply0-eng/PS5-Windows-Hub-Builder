@@ -181,16 +181,16 @@ bool ArchiveRelative(const Archive& archive, const std::filesystem::path& hostPa
     return true;
 }
 
-struct OpenFile {
+struct AppArchiveOpenFile {
     AppArchiveNode node;
     std::uint64_t position = 0;
     std::mutex mutex;
 };
 
 std::mutex g_descriptorMutex;
-std::map<int, std::shared_ptr<OpenFile>> g_descriptors;
+std::map<int, std::shared_ptr<AppArchiveOpenFile>> g_descriptors;
 
-std::shared_ptr<OpenFile> Attached(int descriptor) {
+std::shared_ptr<AppArchiveOpenFile> Attached(int descriptor) {
     std::lock_guard lock(g_descriptorMutex);
     const auto found = g_descriptors.find(descriptor);
     return found == g_descriptors.end() ? nullptr : found->second;
@@ -414,7 +414,7 @@ bool AppArchiveHasDirectory_nid_no_patch(const std::filesystem::path& hostPath) 
 
 void AppArchiveAttach_nid_no_patch(int descriptor, const AppArchiveNode& node) {
     if (node.Directory) throw std::invalid_argument("AppArchiveAttach: descriptor " + std::to_string(descriptor) + " cannot hold an app0.zar directory");
-    auto file = std::make_shared<OpenFile>();
+    auto file = std::make_shared<AppArchiveOpenFile>();
     file->node = node;
     std::lock_guard lock(g_descriptorMutex);
     g_descriptors[descriptor] = std::move(file);
