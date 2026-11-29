@@ -289,6 +289,12 @@ jobs:
           git -C upstream commit -m "Add read-only ABRJ PKG/FPKG archive backend"
           echo "Patched KytyPS5 source at pinned commit 61db2f8874d4a94fd2908a87cefa973ddc48ef6e"
 
+      - name: Expose MSYS2 CMake, Ninja and runtime paths
+        shell: msys2 {0}
+        run: |
+          echo "UCRT_BIN=$(cygpath -w /ucrt64/bin)" >> "$GITHUB_ENV"
+          echo "$(cygpath -w /ucrt64/bin)" >> "$GITHUB_PATH"
+
       - name: Configure KytyPS5 Windows emulator
         run: |
           $ErrorActionPreference = 'Stop'
