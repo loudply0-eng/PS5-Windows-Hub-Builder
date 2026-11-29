@@ -236,13 +236,13 @@ replace_once(
 main = root / "src/main.cpp"
 replace_once(
     main,
-    '::printf("kyty_emulator --game <dir|elf|zar> [options]\\\\n\\\\n");',
-    '::printf("kyty_emulator --game <dir|elf|zar|pkg|fpkg> [options]\\\\n\\\\n");'
+    '::printf("kyty_emulator --game <dir|elf|zar> [options]\\n\\n");',
+    '::printf("kyty_emulator --game <dir|elf|zar|pkg|fpkg> [options]\\n\\n");'
 )
 replace_once(
     main,
-    '"  --game <dir|elf|zar>                 Game directory, ELF, or ZArchive to load.\\\\n");',
-    '"  --game <dir|elf|zar|pkg|fpkg>       Game directory, ELF, ZArchive, or PS5 PKG/FPKG.\\\\n");'
+    '"  --game <dir|elf|zar>                 Game directory, ELF, or ZArchive to load.\\n");',
+    '"  --game <dir|elf|zar|pkg|fpkg>       Game directory, ELF, ZArchive, or PS5 PKG/FPKG.\\n");'
 )
 
 print("Applied Windows-only, read-only PKG/FPKG ArchiveReader bridge to KytyPS5.")
