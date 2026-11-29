@@ -324,6 +324,8 @@ jobs:
           $runtime = $emulator.DirectoryName
           Copy-Item 'build-package-provider/ABRJPackageProvider.dll' $runtime
           Copy-Item 'dist-kraken/ABRJKrakenDecoder.dll' $runtime
+          Copy-Item 'scripts/Run-Kyty-PKG.ps1' $runtime
+          Copy-Item 'scripts/Run-Kyty-PKG.cmd' $runtime
           $ucrt = $env:UCRT_BIN
           foreach ($name in @('libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll','libatomic-1.dll')) {
             $source = Join-Path $ucrt $name
@@ -341,6 +343,7 @@ jobs:
             'Build origin is Fork; this does not impersonate an official upstream KytyPS5 build.'
             'No real PS5 game boot has been verified.'
             'Encrypted retail packages, SELF/fSELF decryption and unsupported codecs remain unsupported.'
+            'Run Run-Kyty-PKG.cmd to choose a .pkg/.fpkg in a Windows file picker and start the emulator.'
             'Only the synthetic extension-dispatch regression and source/build checks are automated here.'
           ) | Set-Content -Encoding utf8 'dist/BUILD-INFO-KytyPS5.txt'
           git -C upstream archive --format=zip --output="$PWD/dist/KytyPS5-patched-source.zip" HEAD
