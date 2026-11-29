@@ -228,7 +228,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Setup Visual Studio x64 and Clang toolchain
+      - name: Setup Visual Studio x64 SDK environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
@@ -293,13 +293,15 @@ jobs:
           git -C upstream commit -m "Add read-only ABRJ PKG/FPKG archive backend"
           echo "Patched KytyPS5 source at pinned commit 61db2f8874d4a94fd2908a87cefa973ddc48ef6e"
 
-      - name: Verify pinned MSYS2 Clang 22+ and expose runtime paths
+      - name: Verify MSYS2 Clang 22+ and expose runtime paths
         shell: msys2 {0}
         run: |
           set -euo pipefail
+          test -f /ucrt64/bin/clang-cl.exe
+          test -f /ucrt64/bin/lld-link.exe
           compiler="$(cygpath -w /ucrt64/bin/clang-cl.exe)"
           linker="$(cygpath -w /ucrt64/bin/lld-link.exe)"
-          version="$(clang-cl --version | sed -n '1s/.*version \\([0-9][0-9]*\\).*/\\1/p')"
+          version="$(clang-cl --version | awk 'NR == 1 { for (i = 1; i <= NF; ++i) if ($i == "version") { split($(i + 1), v, "."); print v[1]; exit } }')"
           test -n "$version"
           test "$version" -ge 22
           clang-cl --version
