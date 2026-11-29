@@ -34,10 +34,76 @@
 #include "prx/libc/include/FilesystemError.hpp"
 #include "prx/libc/include/HostErrno.hpp"
 #include "prx/libc/include/AppArchive.hpp"
-#include "prx/libkernel/File/include/ArchivedFile.hpp"
 #include "prx/libkernel/File/include/FileFlags.hpp"
 #include "prx/libc/include/GuestArena.hpp"
 #include "prx/libc/include/HostEntropy.hpp"
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+// libc is linked by libkernel, not the other way around. Keep the stdio archive
+// descriptor bridge inside libc and call AppArchive directly instead of importing
+// File::ArchivedFile symbols from libkernel (which would create a link cycle).
+static std::optional<int> OpenAppArchiveFile_nid_no_patch(
+    const std::filesystem::path& native, int flags) {
+    if (!AppArchiveOnly_nid_no_patch(native)) return std::nullopt;
+
+    AppArchiveNode node{};
+    if (!AppArchiveLookup_nid_no_patch(native, &node)) {
+        throw std::logic_error("OpenAppArchiveFile: path left app0 archive while opening");
+    }
+    if ((flags & (SCE_KERNEL_O_CREAT | SCE_KERNEL_O_EXCL)) ==
+        (SCE_KERNEL_O_CREAT | SCE_KERNEL_O_EXCL)) return -EEXIST;
+    if ((flags & SCE_KERNEL_O_ACCMODE) != SCE_KERNEL_O_RDONLY ||
+        (flags & SCE_KERNEL_O_TRUNC) != 0) return -EROFS;
+    if (node.Directory) {
+        NotImplemented_nid_no_patch(("opening an app0 archive directory " + native.string()).c_str());
+    }
+    if ((flags & SCE_KERNEL_O_DIRECTORY) != 0) return -ENOTDIR;
+
+#ifdef _WIN32
+    const int descriptor = ::_open("NUL", _O_RDONLY | _O_BINARY);
+#else
+    const int descriptor = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+#endif
+    if (descriptor < 0) return -errno;
+    AppArchiveAttach_nid_no_patch(descriptor, node);
+    return descriptor;
+}
+
+static bool IsAppArchiveFile_nid_no_patch(int descriptor) {
+    return AppArchiveDescriptor_nid_no_patch(descriptor, nullptr, nullptr);
+}
+
+static void ForgetAppArchiveFile_nid_no_patch(int descriptor) {
+    AppArchiveDetach_nid_no_patch(descriptor);
+}
+
+static std::optional<std::int64_t> ReadAppArchiveFile_nid_no_patch(
+    int descriptor, void* buffer, std::size_t size, const std::int64_t* offset) {
+    if (!IsAppArchiveFile_nid_no_patch(descriptor)) return std::nullopt;
+    if (offset != nullptr && *offset < 0) return -EINVAL;
+
+    const AppArchiveBuffer request{buffer, size};
+    std::uint64_t bytesRead = 0;
+    if (!AppArchiveDescriptorRead_nid_no_patch(
+            descriptor, &request, 1, offset, &bytesRead)) return std::nullopt;
+    if (bytesRead > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return -EOVERFLOW;
+    }
+    return static_cast<std::int64_t>(bytesRead);
+}
+
+static std::optional<std::int64_t> SeekAppArchiveFile_nid_no_patch(
+    int descriptor, std::int64_t offset, int whence) {
+    std::int64_t position = 0;
+    if (!AppArchiveDescriptorSeek_nid_no_patch(descriptor, offset, whence, &position)) {
+        return std::nullopt;
+    }
+    return position < 0 ? -EINVAL : position;
+}
 
 #ifdef __linux__
 #include <stdio_ext.h>
@@ -637,7 +703,7 @@ FileStream* APS5_VABI fopen_nid_postfix(const char* filename, const char* mode) 
         const int archiveFlags = parsed->writes
             ? (std::string_view(mode).find('+') != std::string_view::npos ? SCE_KERNEL_O_RDWR : SCE_KERNEL_O_WRONLY)
             : SCE_KERNEL_O_RDONLY;
-        if (auto archived = File::OpenArchivedFile(fpath, archiveFlags); archived.has_value()) {
+        if (auto archived = OpenAppArchiveFile_nid_no_patch(fpath, archiveFlags); archived.has_value()) {
             if (*archived < 0) { errno = -*archived; return nullptr; }
             const int descriptor = *archived;
 #ifdef _WIN32
@@ -647,7 +713,7 @@ FileStream* APS5_VABI fopen_nid_postfix(const char* filename, const char* mode) 
 #endif
             if (!archivedHandle) {
                 const int error = errno;
-                File::ForgetArchivedFile(descriptor);
+                ForgetAppArchiveFile_nid_no_patch(descriptor);
 #ifdef _WIN32
                 ::_close(descriptor);
 #else
@@ -722,7 +788,7 @@ int APS5_VABI fclose_nid_postfix(FileStream* stream) {
 #else
     const int descriptor = ::fileno(native);
 #endif
-    if (descriptor >= 0 && File::IsArchivedFile(descriptor)) File::ForgetArchivedFile(descriptor);
+    if (descriptor >= 0 && IsAppArchiveFile_nid_no_patch(descriptor)) ForgetAppArchiveFile_nid_no_patch(descriptor);
     std::unique_ptr<FileStream> owner(stream->IsDynamic() ? stream : nullptr);
     return stream->Close();
 }
@@ -768,8 +834,8 @@ size_t APS5_VABI fread_nid_postfix(void* buffer, size_t size, size_t count, File
         return count;
     }
     const int archivedDescriptor = stream->GuestState().descriptor;
-    if (archivedDescriptor >= 0 && File::IsArchivedFile(archivedDescriptor)) {
-        const auto read = File::ReadArchivedFile(archivedDescriptor, buffer, bytes, nullptr);
+    if (archivedDescriptor >= 0 && IsAppArchiveFile_nid_no_patch(archivedDescriptor)) {
+        const auto read = ReadAppArchiveFile_nid_no_patch(archivedDescriptor, buffer, bytes, nullptr);
         if (!read.has_value()) { errno = EIO; stream->SetError(); return 0; }
         if (*read < 0) { errno = static_cast<int>(-*read); stream->SetError(); return 0; }
         auto& guest = stream->GuestState();
@@ -794,7 +860,7 @@ size_t APS5_VABI fwrite_nid_postfix(const void* buffer, size_t size, size_t coun
     const auto bytes = size * count;
     if (bytes > std::numeric_limits<std::uintptr_t>::max() - reinterpret_cast<std::uintptr_t>(buffer)) throw std::overflow_error("fwrite: buffer address overflow");
     const int archivedDescriptor = stream->GuestState().descriptor;
-    if (archivedDescriptor >= 0 && File::IsArchivedFile(archivedDescriptor)) {
+    if (archivedDescriptor >= 0 && IsAppArchiveFile_nid_no_patch(archivedDescriptor)) {
         errno = 30;
         stream->SetError();
         return 0;
@@ -873,8 +939,8 @@ int APS5_VABI fseeko_nid_postfix(FileStream* stream, std::int64_t offset, int or
     if (origin != SEEK_SET && origin != SEEK_CUR && origin != SEEK_END) { errno = 22; return -1; }
     if (stream != nullptr) {
         const int descriptor = stream->GuestState().descriptor;
-        if (descriptor >= 0 && File::IsArchivedFile(descriptor)) {
-            const auto position = File::SeekArchivedFile(descriptor, offset, origin);
+        if (descriptor >= 0 && IsAppArchiveFile_nid_no_patch(descriptor)) {
+            const auto position = SeekAppArchiveFile_nid_no_patch(descriptor, offset, origin);
             if (!position.has_value()) { errno = EIO; return -1; }
             if (*position < 0) { errno = static_cast<int>(-*position); return -1; }
             stream->GuestState().flags = static_cast<std::int16_t>(stream->GuestState().flags & ~0x20);
@@ -905,8 +971,8 @@ std::int64_t APS5_VABI ftello_nid_postfix(FileStream* stream) {
     if (stream && !stream->IsOpen()) { errno = 9; return -1; }
     if (stream != nullptr) {
         const int descriptor = stream->GuestState().descriptor;
-        if (descriptor >= 0 && File::IsArchivedFile(descriptor)) {
-            const auto position = File::SeekArchivedFile(descriptor, 0, SEEK_CUR);
+        if (descriptor >= 0 && IsAppArchiveFile_nid_no_patch(descriptor)) {
+            const auto position = SeekAppArchiveFile_nid_no_patch(descriptor, 0, SEEK_CUR);
             if (!position.has_value()) { errno = EIO; return -1; }
             if (*position < 0) { errno = static_cast<int>(-*position); return -1; }
             return *position;
@@ -953,7 +1019,7 @@ int APS5_VABI fputs_nid_postfix(const char* str, FileStream* stream) {
     if (!str) throw std::runtime_error("fputs: null string");
     if (stream && !stream->IsOpen()) { errno = 9; return -1; }
     const int archivedDescriptor = stream->GuestState().descriptor;
-    if (archivedDescriptor >= 0 && File::IsArchivedFile(archivedDescriptor)) {
+    if (archivedDescriptor >= 0 && IsAppArchiveFile_nid_no_patch(archivedDescriptor)) {
         errno = 30;
         stream->SetError();
         return -1;
