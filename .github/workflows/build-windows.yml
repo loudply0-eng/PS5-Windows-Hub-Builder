@@ -112,6 +112,7 @@ jobs:
           python upstream/tools/check_test_registration.py build-anyps5
 
       - name: Build full AnyPS5 runtime
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           cmake --build build-anyps5 --parallel 2
