@@ -72,8 +72,8 @@ ABRJ_PACKAGE_API int32_t abrj_package_list_item(
     uint64_t error_capacity);
 
 /*
- * Reads an arbitrary range from one indexed regular file. Returns 1 on a
- * successful request, including EOF (bytes_read == 0), and -1 on error.
+ * Reads an arbitrary range from one indexed regular file. Returns 0 on
+ * success, including EOF (bytes_read == 0), and -1 on error.
  */
 ABRJ_PACKAGE_API int32_t abrj_package_read_at(
     abrj_package_handle package,
