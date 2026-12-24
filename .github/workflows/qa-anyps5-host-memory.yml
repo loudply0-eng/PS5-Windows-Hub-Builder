@@ -1,8 +1,8 @@
 name: Verify pinned AnyPS5 host memory regressions
 
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: ['qa/anyps5-host-memory-20261224']
     paths: ['.github/workflows/qa-anyps5-host-memory.yml']
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify-and-smoke:
-    if: github.actor == 'loudply0-eng' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.actor == 'loudply0-eng' && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.event_name == 'push' && github.ref == 'refs/heads/qa/anyps5-host-memory-20261224'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
