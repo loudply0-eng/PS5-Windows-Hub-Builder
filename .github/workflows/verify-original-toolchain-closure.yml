@@ -139,7 +139,9 @@ jobs:
           test -f relinker-build/core/relinker/relinker.exe
           echo 'PINNED_TOOLCHAIN_UPSTREAM_RELINKER_VERIFIED'
           git -C upstream submodule update --init --recursive --depth 1 --jobs 4
-          if git -C upstream submodule status --recursive | grep -Eq '^[-+U]'; then
+          git -C upstream submodule status --recursive > "$work/submodule-status.txt"
+          test "$(wc -l < "$work/submodule-status.txt")" -ge 34
+          if grep -Eq '^[-+U]' "$work/submodule-status.txt"; then
             echo 'Unpinned or missing upstream dependency' >&2; exit 1
           fi
           echo 'UPSTREAM_PINNED_SUBMODULES_VERIFIED'
