@@ -1,0 +1,89 @@
+name: Verify and mirror already published PS5 launcher 0.1.5
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mirror-ps5-015.yml'
+      - 'deploy/verify-ps5-015-mirror.py'
+  workflow_dispatch:
+    inputs:
+      confirm_mirror:
+        description: 'Leave empty for verification only. Exact value MIRROR-ORIGINAL-015 to authorize mirror.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps5-original-launcher-015-mirror
+  cancel-in-progress: false
+
+jobs:
+  verify-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Authenticate already public original release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B deploy/verify-ps5-015-mirror.py fetch "$RUNNER_TEMP/ps5-original-assets" "$RUNNER_TEMP/ps5-original-verify"
+  publish-mirror:
+    needs: verify-original
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'loudply0-eng' && inputs.confirm_mirror == 'MIRROR-ORIGINAL-015'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Re-authenticate original immediately before mirror
+        run: |
+          set -euo pipefail
+          python3 -B deploy/verify-ps5-015-mirror.py fetch "$RUNNER_TEMP/ps5-mirror-assets" "$RUNNER_TEMP/ps5-mirror-verify"
+      - name: Stage exact public files as non-latest draft, verify, then publish mirror only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = loudply0-eng/PS5-Windows-Hub-Builder
+          test "$GITHUB_ACTOR" = loudply0-eng
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          tag=ps5-windows-hub-0.1.5-oracle-mirror
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.1
+          not_found() {
+            local result
+            if result=$(gh api "$1" 2>&1); then
+              echo "Existing object; refusing overwrite" >&2
+              exit 1
+            fi
+            grep -q 'HTTP 404' <<<"$result"
+          }
+          not_found "repos/$GITHUB_REPOSITORY/releases/tags/$tag"
+          not_found "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag"
+          assets="$RUNNER_TEMP/ps5-mirror-assets"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title "PS5 Windows Hub 0.1.5 — exact Oracle launcher mirror" --notes "Unchanged already-public originally signed Oracle launcher update. This two-member archive is not a full install, not a new build, and its mirror tag references only the mirror workflow commit, not a proven source revision. Canonical Oracle OTA remains unchanged." "$assets/PS5-Windows-Hub-0.1.5.zip" "$assets/manifest.json" "$assets/manifest.sig.base64"
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          mkdir "$RUNNER_TEMP/mirror-draft-readback"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/mirror-draft-readback"
+          python3 -B deploy/verify-ps5-015-mirror.py verify "$RUNNER_TEMP/mirror-draft-readback" "$RUNNER_TEMP/mirror-draft-verify"
+          python3 -B deploy/verify-ps5-015-mirror.py fetch "$RUNNER_TEMP/original-pre-publish" "$RUNNER_TEMP/pre-publish-verify"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.1
+          mkdir "$RUNNER_TEMP/mirror-public-readback"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/mirror-public-readback"
+          python3 -B deploy/verify-ps5-015-mirror.py verify "$RUNNER_TEMP/mirror-public-readback" "$RUNNER_TEMP/mirror-public-verify"
+          python3 -B deploy/verify-ps5-015-mirror.py fetch "$RUNNER_TEMP/original-post-publish" "$RUNNER_TEMP/post-publish-verify"
