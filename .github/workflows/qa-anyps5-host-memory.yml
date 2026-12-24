@@ -1,4 +1,4 @@
-name: Verify pinned AnyPS5 host memory regressions
+name: Verify pinned AnyPS5 Windows memory and synchronization regressions
 
 on:
   push:
@@ -12,7 +12,7 @@ jobs:
   verify-and-smoke:
     if: github.actor == 'loudply0-eng' && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.event_name == 'push' && github.ref == 'refs/heads/qa/anyps5-host-memory-20261224'
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - name: Prepare ephemeral MSYS2 environment
         uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
@@ -133,18 +133,34 @@ jobs:
           ./smoke-build/toolchain-smoke.exe
           git clone --depth 1 --branch v0.1.5 https://github.com/boykopovar/AnyPS5.git upstream
           test "$(git -C upstream rev-parse HEAD)" = '62bd7dd61e2b8a7a59262c4c145edff549bae5b9'
-          # Public upstream standalone host-memory components only.
-          cmake -S upstream/core/libs/tests/write_watch -B write-watch-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
-          cmake --build write-watch-build --parallel 4
-          ctest --test-dir write-watch-build -N | tee "$work/write-watch-build-inventory.txt"
-          grep -Eq '^Total Tests:[[:space:]]+25[[:space:]]*$' "$work/write-watch-build-inventory.txt"
-          ctest --test-dir write-watch-build --output-on-failure --no-tests=error | tee "$work/write-watch-build-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/write-watch-build-result.txt")" -eq 25
-          cmake -S upstream/core/libs/tests/guest_arena -B guest-arena-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
-          cmake --build guest-arena-build --parallel 4
-          ctest --test-dir guest-arena-build -N | tee "$work/guest-arena-build-inventory.txt"
-          grep -Eq '^Total Tests:[[:space:]]+9[[:space:]]*$' "$work/guest-arena-build-inventory.txt"
-          ctest --test-dir guest-arena-build --output-on-failure --no-tests=error | tee "$work/guest-arena-build-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/guest-arena-build-result.txt")" -eq 9
-          echo 'PINNED_PUBLIC_ANYPS5_34_HOST_MEMORY_REGRESSIONS_PASSED'
-          echo 'Scope: upstream standalone host tests only; no gameplay, private code, artifact, signing, or release.'
+          git -C upstream submodule update --init --recursive --depth 1 --jobs 4
+          git -C upstream submodule status > "$work/top-level-submodules.txt"
+          test "$(wc -l < "$work/top-level-submodules.txt")" -eq 34
+          if grep -Eq '^[-+U]' "$work/top-level-submodules.txt"; then
+            echo 'Unpinned or missing top-level upstream dependency' >&2; exit 1
+          fi
+          git -C upstream submodule status --recursive > "$work/submodule-status.txt"
+          test "$(git -C upstream/3rdparty/quickjs rev-parse HEAD)" = '6d46d07d04041b40f4f49eaa7fdebe44c314c699'
+          test "$(git -C upstream/3rdparty/quickjs config -f .gitmodules --get submodule.test262.update)" = none
+          # The pinned upstream QuickJS commit explicitly sets its optional test262 corpus update=none.
+          # All 34 direct submodules and all other nested submodules must be exact and initialized.
+          awk '/^[+U]/{bad=1} /^-/ && $2!="3rdparty/quickjs/test262"{bad=1} END{exit bad}' "$work/submodule-status.txt"
+          echo 'UPSTREAM_PINNED_SUBMODULES_VERIFIED'
+          # Match the original Windows CMake build-local linkage for the in-tree object target.
+          cmake_file=upstream/core/libs/CMakeLists.txt
+          test "$(grep -Fxc '        link_libraries(windows_seh_personalities)' "$cmake_file")" -eq 1
+          sed -i 's/^        link_libraries(windows_seh_personalities)$/        link_libraries("$<BUILD_LOCAL_INTERFACE:windows_seh_personalities>")/' "$cmake_file"
+          test "$(grep -Fxc '        link_libraries("$<BUILD_LOCAL_INTERFACE:windows_seh_personalities>")' "$cmake_file")" -eq 1
+          git -C upstream diff --check -- core/libs/CMakeLists.txt
+          git -C upstream diff --stat -- core/libs/CMakeLists.txt
+          echo 'WINDOWS_BUILD_LOCAL_LINKAGE_PATCH_APPLIED'
+          # Select Windows-supported upstream fixtures (macOS-only write_watch/guest_arena are excluded).
+          cmake -S upstream -B host-regression-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DANYPS5_RELINKER_ONLY=OFF -DBUILD_TESTING=ON
+          cmake --build host-regression-build --target guest_kernel_sys_vm_map_timestamp_tests guest_kernel_sys_barrier_tests agc_preparation_inputs_tests --parallel 2
+          regex='^(guest_kernel_sys_vm_map_timestamp|guest_kernel_sys_barrier|agc_preparation_inputs_concurrent|agc_preparation_inputs_failure)$'
+          ctest --test-dir host-regression-build -N -R "$regex" | tee "$work/host-regression-inventory.txt"
+          grep -Eq '^Total Tests:[[:space:]]+4[[:space:]]*$' "$work/host-regression-inventory.txt"
+          ctest --test-dir host-regression-build --output-on-failure --no-tests=error -R "$regex" | tee "$work/host-regression-result.txt"
+          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/host-regression-result.txt")" -eq 4
+          echo 'PINNED_PUBLIC_ANYPS5_4_WINDOWS_MEMORY_SYNC_REGRESSIONS_PASSED'
+          echo 'Scope: upstream Windows fixtures only; no gameplay, private code, artifact, signing, or release.'
