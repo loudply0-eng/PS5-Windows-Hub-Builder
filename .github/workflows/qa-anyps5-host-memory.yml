@@ -133,44 +133,17 @@ jobs:
           ./smoke-build/toolchain-smoke.exe
           git clone --depth 1 --branch v0.1.5 https://github.com/boykopovar/AnyPS5.git upstream
           test "$(git -C upstream rev-parse HEAD)" = '62bd7dd61e2b8a7a59262c4c145edff549bae5b9'
-          # Test only upstream standalone host memory components; no game or private source.
+          # Public upstream standalone host-memory components only.
           cmake -S upstream/core/libs/tests/write_watch -B write-watch-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
           cmake --build write-watch-build --parallel 4
           ctest --test-dir write-watch-build -N | tee "$work/write-watch-build-inventory.txt"
-          grep -Eq '^Total Tests:[[:space:]]+25[[:space:]]* "$work/write-watch-build-inventory.txt"
+          grep -Eq '^Total Tests:[[:space:]]+25[[:space:]]*$' "$work/write-watch-build-inventory.txt"
           ctest --test-dir write-watch-build --output-on-failure --no-tests=error | tee "$work/write-watch-build-result.txt"
           test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/write-watch-build-result.txt")" -eq 25
           cmake -S upstream/core/libs/tests/guest_arena -B guest-arena-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
           cmake --build guest-arena-build --parallel 4
           ctest --test-dir guest-arena-build -N | tee "$work/guest-arena-build-inventory.txt"
-          grep -Eq '^Total Tests:[[:space:]]+9[[:space:]]* "$work/guest-arena-build-inventory.txt"
-          ctest --test-dir guest-arena-build --output-on-failure --no-tests=error | tee "$work/guest-arena-build-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/guest-arena-build-result.txt")" -eq 9
-          echo 'PINNED_PUBLIC_ANYPS5_34_HOST_MEMORY_REGRESSIONS_PASSED'
-          echo 'Scope: upstream standalone host tests only; no gameplay, private code, artifact, signing, or release.'
- "$work/write-watch-build-inventory.txt"
-          ctest --test-dir write-watch-build --output-on-failure --no-tests=error | tee "$work/write-watch-build-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/write-watch-build-result.txt")" -eq 25
-          cmake -S upstream/core/libs/tests/guest_arena -B guest-arena-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
-          cmake --build guest-arena-build --parallel 4
-          ctest --test-dir guest-arena-build -N | tee "$work/guest-arena-build-inventory.txt"
-          grep -Eq '^Total Tests:[[:space:]]+9$' "$work/guest-arena-build-inventory.txt"
-          ctest --test-dir guest-arena-build --output-on-failure --no-tests=error | tee "$work/guest-arena-build-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/guest-arena-build-result.txt")" -eq 9
-          echo 'PINNED_PUBLIC_ANYPS5_34_HOST_MEMORY_REGRESSIONS_PASSED'
-          echo 'Scope: upstream standalone host tests only; no gameplay, private code, artifact, signing, or release.'
- "$work/guest-arena-build-inventory.txt"
-          ctest --test-dir guest-arena-build --output-on-failure --no-tests=error | tee "$work/guest-arena-build-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/guest-arena-build-result.txt")" -eq 9
-          echo 'PINNED_PUBLIC_ANYPS5_34_HOST_MEMORY_REGRESSIONS_PASSED'
-          echo 'Scope: upstream standalone host tests only; no gameplay, private code, artifact, signing, or release.'
- "$work/write-watch-build-inventory.txt"
-          ctest --test-dir write-watch-build --output-on-failure --no-tests=error | tee "$work/write-watch-build-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/write-watch-build-result.txt")" -eq 25
-          cmake -S upstream/core/libs/tests/guest_arena -B guest-arena-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
-          cmake --build guest-arena-build --parallel 4
-          ctest --test-dir guest-arena-build -N | tee "$work/guest-arena-build-inventory.txt"
-          grep -Eq '^Total Tests:[[:space:]]+9$' "$work/guest-arena-build-inventory.txt"
+          grep -Eq '^Total Tests:[[:space:]]+9[[:space:]]*$' "$work/guest-arena-build-inventory.txt"
           ctest --test-dir guest-arena-build --output-on-failure --no-tests=error | tee "$work/guest-arena-build-result.txt"
           test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/guest-arena-build-result.txt")" -eq 9
           echo 'PINNED_PUBLIC_ANYPS5_34_HOST_MEMORY_REGRESSIONS_PASSED'
