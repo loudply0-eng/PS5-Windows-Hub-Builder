@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify the already public original Oracle 0.1.5 launcher update; never build or sign."""
-import base64, hashlib, json, pathlib, re, subprocess, sys, urllib.request, zipfile
+import base64, hashlib, http.client, json, pathlib, re, subprocess, sys, urllib.parse, urllib.request, zipfile
 
 BASE = "https://updates.mahmoudaljuorany.store/ps5-windows/stable/"
 TAG = "ps5-windows-hub-0.1.5-oracle-mirror"
@@ -39,6 +39,60 @@ def fetch(url, dst, pin):
                 h.update(chunk)
                 f.write(chunk)
     need((total,h.hexdigest()) == pin, "release pin mismatch: "+dst.name)
+
+PUBLIC = "https://github.com/loudply0-eng/PS5-Windows-Hub-Builder/releases/download/"+TAG+"/"
+
+def public_cdn_target(url):
+    need(isinstance(url,str) and len(url)<=8192 and not any(ord(c)<=32 or ord(c)>=127 for c in url), "invalid CDN URL")
+    p=urllib.parse.urlsplit(url)
+    need(p.scheme=="https" and p.netloc in ("release-assets.githubusercontent.com","objects.githubusercontent.com") and not p.fragment, "unexpected CDN origin")
+    need(re.fullmatch(r"/github-production-release-asset(?:-2e65be)?/1469726932/[0-9A-Fa-f-]{36}",p.path) and p.query, "unexpected CDN asset path")
+    return p.netloc,p.path+"?"+p.query
+
+def public_download(name,dst,pin):
+    need(name in PINS and pin==PINS[name], "unknown public mirror asset")
+    host="github.com"
+    path=urllib.parse.urlsplit(PUBLIC+name).path
+    # Explicit TLS connections only: no credentials, proxy, cookies, auth, or redirects handled automatically.
+    for hop in range(2):
+        connection=http.client.HTTPSConnection(host,timeout=30)
+        try:
+            connection.request("GET",path,headers={"User-Agent":"PS5Hub-Public-Mirror-Verify/2","Accept-Encoding":"identity"})
+            with connection.getresponse() as r:
+                if hop==0 and r.status in (301,302,303,307,308):
+                    host,path=public_cdn_target(r.getheader("Location"))
+                    continue
+                need(r.status==200,"public mirror HTTP response rejected")
+                need(r.getheader("Content-Encoding","identity")=="identity","encoded mirror response rejected")
+                total=0
+                digest=hashlib.sha256()
+                with dst.open("xb") as f:
+                    for chunk in iter(lambda:r.read(1024*1024),b""):
+                        total+=len(chunk)
+                        need(total<=pin[0],"oversized mirror asset")
+                        digest.update(chunk)
+                        f.write(chunk)
+                need((total,digest.hexdigest())==pin,"public mirror pin mismatch: "+name)
+                return
+        except (OSError,http.client.HTTPException):
+            raise ValueError("public mirror transport failed") from None
+        finally:
+            connection.close()
+    raise ValueError("unexpected second public mirror redirect")
+
+def selftest():
+    valid="https://release-assets.githubusercontent.com/github-production-release-asset/1469726932/01234567-89ab-cdef-0123-456789abcdef?q=synthetic"
+    need(public_cdn_target(valid)==("release-assets.githubusercontent.com","/github-production-release-asset/1469726932/01234567-89ab-cdef-0123-456789abcdef?q=synthetic"),"canonical CDN fixture failed")
+    old=valid.replace("release-assets","objects").replace("release-asset/","release-asset-2e65be/")
+    need(public_cdn_target(old)[0]=="objects.githubusercontent.com","legacy fixture failed")
+    cases=[None, "", valid.replace("https:","http:"),valid.replace("release-assets.githubusercontent.com","release-assets.githubusercontent.com.evil.invalid"),valid.replace("release-assets.githubusercontent.com","x@release-assets.githubusercontent.com"),valid.replace(".com/",".com:443/"),valid.replace("1469726932","1469726933"),valid.replace("1469726932/","1469726932/../"),valid.split("?")[0],valid+"#fragment",valid+"\n",valid.replace("release-assets.githubusercontent.com","github.com"),"//release-assets.githubusercontent.com/x"]
+    for case in cases:
+        try:
+            public_cdn_target(case)
+        except ValueError:
+            continue
+        raise ValueError("unexpected CDN fixture accepted")
+    print("PUBLIC_MIRROR_REDIRECT_POLICY_FIXTURES_OK",2+len(cases))
 
 def check_file(p, pin):
     need(not p.is_symlink() and p.is_file() and p.stat().st_size == pin[0], "invalid asset: "+p.name)
@@ -90,17 +144,26 @@ def verify_package(d):
     print("ORIGINAL_SIGNED_015_PACKAGE_AND_BOTH_LAUNCHER_MEMBERS_EXACT")
 
 def main():
-    need(len(sys.argv)==4 and sys.argv[1] in ("fetch","verify"), "usage: verify-ps5-015-mirror.py fetch|verify ASSET_DIR SCRATCH")
+    if sys.argv[1:]==["selftest"]:
+        selftest()
+        return
+    need(len(sys.argv)==4 and sys.argv[1] in ("fetch","verify","public-readback"), "usage: verify-ps5-015-mirror.py fetch|verify|public-readback ASSET_DIR SCRATCH")
     mode,d,scratch=sys.argv[1],pathlib.Path(sys.argv[2]),pathlib.Path(sys.argv[3])
     if mode=="fetch":
         d.mkdir()
         for n in ("manifest.json","manifest.sig.base64"):
             fetch(BASE+n,d/n,PINS[n])
+    if mode=="public-readback":
+        d.mkdir()
+        for n,pin in PINS.items():
+            public_download(n,d/n,pin)
     m=verify_metadata(d,scratch)
     if mode=="fetch":
         fetch(m["asset_url"],d/APK,PINS[APK])
     need({p.name for p in d.iterdir()}==set(PINS),"unexpected extra assets")
     verify_package(d)
+    if mode=="public-readback":
+        print("ANONYMOUS_HTTPS_PUBLIC_MIRROR_EXACT")
 
 if __name__=="__main__":
     main()

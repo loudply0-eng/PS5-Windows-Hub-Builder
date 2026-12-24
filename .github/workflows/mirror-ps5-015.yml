@@ -33,10 +33,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -B deploy/verify-ps5-015-mirror.py selftest
           python3 -B deploy/verify-ps5-015-mirror.py fetch "$RUNNER_TEMP/ps5-original-assets" "$RUNNER_TEMP/ps5-original-verify"
   publish-mirror:
     needs: verify-original
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'loudply0-eng' && inputs.confirm_mirror == 'MIRROR-ORIGINAL-015'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.triggering_actor == 'loudply0-eng' && inputs.confirm_mirror == 'MIRROR-ORIGINAL-015'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -56,7 +57,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = loudply0-eng/PS5-Windows-Hub-Builder
+          test "$GITHUB_REPOSITORY_ID" = 1469726932
+          test "$GITHUB_REPOSITORY_OWNER_ID" = 277810005
           test "$GITHUB_ACTOR" = loudply0-eng
+          test "$GITHUB_ACTOR_ID" = 277810005
+          test "$GITHUB_TRIGGERING_ACTOR" = loudply0-eng
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.id==1469726932 and .owner.id==277810005 and .owner.login=="loudply0-eng" and .private==false')" = true
+          test "$(gh api users/loudply0-eng --jq .id)" = 277810005
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
           tag=ps5-windows-hub-0.1.5-oracle-mirror
@@ -83,7 +90,5 @@ jobs:
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
           test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.1
-          mkdir "$RUNNER_TEMP/mirror-public-readback"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/mirror-public-readback"
-          python3 -B deploy/verify-ps5-015-mirror.py verify "$RUNNER_TEMP/mirror-public-readback" "$RUNNER_TEMP/mirror-public-verify"
+          env -u GH_TOKEN -u GITHUB_TOKEN python3 -B deploy/verify-ps5-015-mirror.py public-readback "$RUNNER_TEMP/mirror-public-readback" "$RUNNER_TEMP/mirror-public-verify"
           python3 -B deploy/verify-ps5-015-mirror.py fetch "$RUNNER_TEMP/original-post-publish" "$RUNNER_TEMP/post-publish-verify"
