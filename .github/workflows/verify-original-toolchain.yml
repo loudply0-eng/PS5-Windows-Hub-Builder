@@ -41,8 +41,12 @@ jobs:
             curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 60000000 --output "$name" "$base/$name"
           done < SHA256SUMS
           sha256sum --check --strict SHA256SUMS
+          keyring="$work/verification-keyring"
+          mkdir -m 700 "$keyring"
+          pacman-key --gpgdir "$keyring" --init
+          pacman-key --gpgdir "$keyring" --populate msys2
           for package in *.pkg.tar.zst; do
-            pacman-key --verify "$package.sig" "$package"
+            pacman-key --gpgdir "$keyring" --verify "$package.sig" "$package"
           done
           echo 'ORIGINAL_TOOLCHAIN_PACKAGE_HASHES_AND_SIGNATURES_VERIFIED'
           echo 'Readiness only: no package installation, source checkout, build, artifact, signing or release.'
