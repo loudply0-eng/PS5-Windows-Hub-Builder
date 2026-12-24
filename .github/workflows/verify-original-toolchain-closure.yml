@@ -12,7 +12,7 @@ jobs:
   verify-and-smoke:
     if: github.actor == 'loudply0-eng' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - name: Prepare ephemeral MSYS2 environment
         uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
@@ -138,4 +138,13 @@ jobs:
           ctest --test-dir relinker-build -L relinker --output-on-failure --no-tests=error
           test -f relinker-build/core/relinker/relinker.exe
           echo 'PINNED_TOOLCHAIN_UPSTREAM_RELINKER_VERIFIED'
-          echo 'Readiness only: upstream relinker component, not a complete emulator; no private source, game content, artifact, signing, or release.'
+          git -C upstream submodule update --init --recursive --depth 1 --jobs 4
+          if git -C upstream submodule status --recursive | grep -Eq '^[-+U]'; then
+            echo 'Unpinned or missing upstream dependency' >&2; exit 1
+          fi
+          echo 'UPSTREAM_PINNED_SUBMODULES_VERIFIED'
+          cmake -S upstream -B full-engine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DANYPS5_RELINKER_ONLY=OFF -DBUILD_TESTING=OFF
+          cmake --build full-engine-build --parallel 2
+          cmake --build full-engine-build --target libs --parallel 2
+          echo 'UPSTREAM_FULL_ENGINE_AND_LIBS_COMPILED'
+          echo 'Scope: public upstream baseline only; no private modifications, user games, source-to-installed parity, artifact, signing, or release. Full engine runtime/game compatibility is untested.'
