@@ -139,11 +139,17 @@ jobs:
           test -f relinker-build/core/relinker/relinker.exe
           echo 'PINNED_TOOLCHAIN_UPSTREAM_RELINKER_VERIFIED'
           git -C upstream submodule update --init --recursive --depth 1 --jobs 4
-          git -C upstream submodule status --recursive > "$work/submodule-status.txt"
-          test "$(wc -l < "$work/submodule-status.txt")" -ge 34
-          if grep -Eq '^[-+U]' "$work/submodule-status.txt"; then
-            echo 'Unpinned or missing upstream dependency' >&2; exit 1
+          git -C upstream submodule status > "$work/top-level-submodules.txt"
+          test "$(wc -l < "$work/top-level-submodules.txt")" -eq 34
+          if grep -Eq '^[-+U]' "$work/top-level-submodules.txt"; then
+            echo 'Unpinned or missing top-level upstream dependency' >&2; exit 1
           fi
+          git -C upstream submodule status --recursive > "$work/submodule-status.txt"
+          test "$(git -C upstream/3rdparty/quickjs rev-parse HEAD)" = '6d46d07d04041b40f4f49eaa7fdebe44c314c699'
+          test "$(git -C upstream/3rdparty/quickjs config -f .gitmodules --get submodule.test262.update)" = none
+          # The pinned upstream QuickJS commit explicitly sets its optional test262 corpus update=none.
+          # All 34 direct submodules and all other nested submodules must be exact and initialized.
+          awk '/^[+U]/{bad=1} /^-/ && $2!="3rdparty/quickjs/test262"{bad=1} END{exit bad}' "$work/submodule-status.txt"
           echo 'UPSTREAM_PINNED_SUBMODULES_VERIFIED'
           cmake -S upstream -B full-engine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DANYPS5_RELINKER_ONLY=OFF -DBUILD_TESTING=OFF
           cmake --build full-engine-build --parallel 2
