@@ -46,7 +46,15 @@ jobs:
           pacman-key --gpgdir "$keyring" --init
           pacman-key --gpgdir "$keyring" --populate msys2
           for package in *.pkg.tar.zst; do
-            pacman-key --gpgdir "$keyring" --verify "$package.sig" "$package"
+            status="$work/$package.gpg-status"
+            gpg --homedir "$keyring" --batch --no-auto-key-retrieve --status-fd 1 --verify "$package.sig" "$package" > "$status"
+            grep -qE '^\[GNUPG:\] GOODSIG ' "$status"
+            grep -qE '^\[GNUPG:\] VALIDSIG ' "$status"
+            grep -qE '^\[GNUPG:\] TRUST_(FULLY|ULTIMATE)( |$)' "$status"
+            if grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|REVKEYSIG|EXPKEYSIG|EXPSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY)( |$)' "$status"; then
+              echo "Rejected signature status: $package" >&2; exit 1
+            fi
+            echo "Official trusted signature verified: $package"
           done
           echo 'ORIGINAL_TOOLCHAIN_PACKAGE_HASHES_AND_SIGNATURES_VERIFIED'
           echo 'Readiness only: no package installation, source checkout, build, artifact, signing or release.'
