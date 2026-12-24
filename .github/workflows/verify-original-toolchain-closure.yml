@@ -151,6 +151,14 @@ jobs:
           # All 34 direct submodules and all other nested submodules must be exact and initialized.
           awk '/^[+U]/{bad=1} /^-/ && $2!="3rdparty/quickjs/test262"{bad=1} END{exit bad}' "$work/submodule-status.txt"
           echo 'UPSTREAM_PINNED_SUBMODULES_VERIFIED'
+          # Match the original Windows CMake build-local linkage for the in-tree object target.
+          cmake_file=upstream/core/libs/CMakeLists.txt
+          test "$(grep -Fxc '        link_libraries(windows_seh_personalities)' "$cmake_file")" -eq 1
+          sed -i 's/^        link_libraries(windows_seh_personalities)$/        link_libraries("$<BUILD_LOCAL_INTERFACE:windows_seh_personalities>")/' "$cmake_file"
+          test "$(grep -Fxc '        link_libraries("$<BUILD_LOCAL_INTERFACE:windows_seh_personalities>")' "$cmake_file")" -eq 1
+          git -C upstream diff --check -- core/libs/CMakeLists.txt
+          git -C upstream diff --stat -- core/libs/CMakeLists.txt
+          echo 'WINDOWS_BUILD_LOCAL_LINKAGE_PATCH_APPLIED'
           cmake -S upstream -B full-engine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DANYPS5_RELINKER_ONLY=OFF -DBUILD_TESTING=OFF
           cmake --build full-engine-build --parallel 2
           cmake --build full-engine-build --target libs --parallel 2
