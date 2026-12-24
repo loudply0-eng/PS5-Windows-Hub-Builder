@@ -1,0 +1,48 @@
+name: Verify original engine toolchain packages
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/verify-original-toolchain.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify-public-packages:
+    if: github.actor == 'loudply0-eng' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Prepare MSYS2 signature verification environment
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+        with:
+          msystem: UCRT64
+          update: true
+          install: curl
+      - name: Verify exact official package bytes and signatures (no install)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          cat > SHA256SUMS <<'CHECKSUMS'
+          bf930a62b48f40ff42b42273d33f0800010ae0b809e310db0e741c9fd980bfa1  mingw-w64-ucrt-x86_64-cmake-4.5.1-1-any.pkg.tar.zst
+          c49d6b82e0565142beb94e3962ba4ac834c097933c47a8dc453f75b123778c9d  mingw-w64-ucrt-x86_64-cmake-4.5.1-1-any.pkg.tar.zst.sig
+          c7c5ac5a7413e9a3b5afa367288568058dcecce8fdd690059c5bbfa07def01b9  mingw-w64-ucrt-x86_64-gcc-16.2.0-7-any.pkg.tar.zst
+          f92a97612cf810b3f605fbe19d251bd8ea10058e73ebf5146597bd74ad563ffa  mingw-w64-ucrt-x86_64-gcc-16.2.0-7-any.pkg.tar.zst.sig
+          514685563a84a6ebddbbeee7bbafae5f3994e363c49364fc4507fabcaa049f2b  mingw-w64-ucrt-x86_64-ninja-1.13.2-1-any.pkg.tar.zst
+          9f3d4a41aa2d51569cdebb38561aa80976d72434f79d4872b86f5ad95cc4dace  mingw-w64-ucrt-x86_64-ninja-1.13.2-1-any.pkg.tar.zst.sig
+          CHECKSUMS
+          base='https://repo.msys2.org/mingw/ucrt64'
+          while read -r digest name; do
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 60000000 --output "$name" "$base/$name"
+          done < SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          for package in *.pkg.tar.zst; do
+            pacman-key --verify "$package.sig" "$package"
+          done
+          echo 'ORIGINAL_TOOLCHAIN_PACKAGE_HASHES_AND_SIGNATURES_VERIFIED'
+          echo 'Readiness only: no package installation, source checkout, build, artifact, signing or release.'
