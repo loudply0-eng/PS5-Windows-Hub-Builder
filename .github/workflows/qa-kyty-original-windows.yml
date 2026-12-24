@@ -169,9 +169,21 @@ jobs:
           $recursive = @(git -C $src submodule status --recursive); Require-NativeSuccess
           if ($direct.Count -ne 15 -or ($recursive | Where-Object { $_ -match '^[-+U]' })) { throw 'Missing or unpinned upstream submodule' }
           $build = Join-Path $work 'build'
-          & $cmake -S $src -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clang" "-DCMAKE_CXX_COMPILER=$clang" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DKYTY_GLSLANG_VALIDATOR=$glslang" -DKYTY_BUILD_LAUNCHER=OFF -DCMAKE_NINJA_CMCLDEPS_RC=OFF; Require-NativeSuccess
+          & $cmake -S $src -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clang" "-DCMAKE_CXX_COMPILER=$clang" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DKYTY_GLSLANG_VALIDATOR=$glslang" -DKYTY_BUILD_LAUNCHER=OFF -DCMAKE_NINJA_CMCLDEPS_RC=OFF -DBUILD_TESTING=ON; Require-NativeSuccess
           & $cmake --build $build --target kyty_emulator --parallel 4; Require-NativeSuccess
           $exe = Get-ChildItem -LiteralPath $build -Recurse -File -Filter 'kyty_emulator.exe' | Select-Object -First 1
           if (!$exe) { throw 'Expected upstream executable missing' }
           Write-Output 'PINNED_PUBLIC_KYTY_ENGINE_COMPILED'
-          Write-Output 'Scope: public upstream only; no private patches, games, runtime test, artifact or release.'
+          # Run only upstream synthetic memory/resource/synchronization regressions.
+          $ctest = Join-Path $bin 'ctest.exe'
+          if (!(Test-Path -LiteralPath $ctest -PathType Leaf)) { throw 'Pinned ctest missing' }
+          $targets = @('image_page_table_tests','memory_tracker_tests','page_manager_tests','resource_materialization_tests','resource_tracking_tests','event_queue_lifetime_tests','sync_on_address_tests','virtual_memory_allocation_tests')
+          $names = @('image_page_table','memory_tracker','page_manager','resource_materialization','resource_tracking','event_queue_lifetime','sync_on_address','virtual_memory_allocation')
+          & $cmake --build $build --target @targets --parallel 4; Require-NativeSuccess
+          $regex = '^(' + ($names -join '|') + ')$'
+          $testJson = (& $ctest --test-dir $build --show-only=json-v1 -R $regex) -join "`n"; Require-NativeSuccess
+          $registered = @((ConvertFrom-Json -InputObject $testJson).tests | ForEach-Object { $_.name })
+          if ($registered.Count -ne $names.Count -or (Compare-Object $names $registered)) { throw 'Unexpected selected upstream test set' }
+          & $ctest --test-dir $build --output-on-failure --no-tests=error -R $regex; Require-NativeSuccess
+          Write-Output 'PINNED_PUBLIC_KYTY_MEMORY_RESOURCE_SYNC_REGRESSIONS_PASSED'
+          Write-Output 'Scope: public upstream only; no private patches, game input, gameplay test, artifact or release.'
