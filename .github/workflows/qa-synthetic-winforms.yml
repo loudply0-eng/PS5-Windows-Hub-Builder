@@ -1,0 +1,35 @@
+name: Generic Windows message pump test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-synthetic-winforms.yml'
+      - 'qa/synthetic-winforms/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synthetic-winforms-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  public-windows-message-pump:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'loudply0-eng'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile and execute the entirely synthetic Windows GUI test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --list-sdks
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build qa/synthetic-winforms/SyntheticDesktopLifecycle.csproj -c Release --nologo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project qa/synthetic-winforms/SyntheticDesktopLifecycle.csproj -c Release --no-build
+          exit $LASTEXITCODE
