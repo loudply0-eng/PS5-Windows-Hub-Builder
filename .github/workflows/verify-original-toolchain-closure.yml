@@ -19,7 +19,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: curl
+          install: curl git
       - name: Verify exact closure, install in runner, compile harmless C++ smoke fixture
         shell: msys2 {0}
         run: |
@@ -131,4 +131,11 @@ jobs:
           cmake -S smoke -B smoke-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
           cmake --build smoke-build --parallel 2
           ./smoke-build/toolchain-smoke.exe
-          echo 'Readiness only: no private source, emulator or game code, artifact, signing, or release.'
+          git clone --depth 1 --branch v0.1.5 https://github.com/boykopovar/AnyPS5.git upstream
+          test "$(git -C upstream rev-parse HEAD)" = '62bd7dd61e2b8a7a59262c4c145edff549bae5b9'
+          cmake -S upstream -B relinker-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DANYPS5_RELINKER_ONLY=ON -DBUILD_TESTING=ON
+          cmake --build relinker-build --parallel 2
+          ctest --test-dir relinker-build -L relinker --output-on-failure --no-tests=error
+          test -f relinker-build/core/relinker/relinker.exe
+          echo 'PINNED_TOOLCHAIN_UPSTREAM_RELINKER_VERIFIED'
+          echo 'Readiness only: upstream relinker component, not a complete emulator; no private source, game content, artifact, signing, or release.'
