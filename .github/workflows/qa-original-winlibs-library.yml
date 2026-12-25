@@ -81,6 +81,7 @@ jobs:
           test -f build/core/libs/libs/unpatched/libMozaSDK.prx
 
       - name: Compare unmodified target to official public asset member
+        id: compare
         run: |
           set -euo pipefail
           p=build/core/libs/libs/unpatched/libMozaSDK.prx
@@ -94,3 +95,46 @@ jobs:
           fi
           echo "PUBLIC_TARGET_EXACT_REPRODUCTION=True"
           echo "NO_ARTIFACT_NO_INSTALL_NO_PUBLICATION"
+
+      - name: Diagnose only public target metadata when exact comparison fails
+        if: failure() && steps.compare.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/public-reference.zip" "https://github.com/boykopovar/AnyPS5/releases/download/v0.1.5/prx-windows-unpatched-v0.1.5.zip"
+          test "$(wc -c < "$RUNNER_TEMP/public-reference.zip" | tr -d '[:space:]')" = 119524652
+          printf '%s  %s\n' '56badf93fc5bd61ac38039873c0f341b0f6aebcd8de3c9d0967199630263b0e6' "$RUNNER_TEMP/public-reference.zip" | sha256sum -c -
+          python - "$RUNNER_TEMP/public-reference.zip" <<'PY'
+          import hashlib, json, pathlib, struct, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              members=[i for i in z.infolist() if pathlib.PurePosixPath(i.filename).name=='libMozaSDK.prx' and not i.is_dir()]
+              assert len(members)==1 and members[0].file_size==44659
+              ref=z.read(members[0])
+          assert hashlib.sha256(ref).hexdigest()=='c0640aec9c65961b2f4cdefb0950cacfd87e2882e6953a7d203e118f3c8e48a4'
+          actual=pathlib.Path('build/core/libs/libs/unpatched/libMozaSDK.prx').read_bytes()
+          def metadata(b):
+              pe=struct.unpack_from('<I',b,60)[0]
+              assert b[:2]==b'MZ' and b[pe:pe+4]==b'PE\x00\x00'
+              _, count, stamp, symbols, nsyms, optsize, flags=struct.unpack_from('<HHIIIHH',b,pe+4)
+              assert 0<count<100
+              sections={}
+              end=0
+              for i in range(count):
+                  offset=pe+24+optsize+i*40
+                  raw_name, virtual, va, size, ptr=struct.unpack_from('<8sIIII',b,offset)
+                  name=raw_name.rstrip(b'\x00').decode('ascii','replace')
+                  assert name not in sections and ptr+size<=len(b)
+                  raw=b[ptr:ptr+size]
+                  sections[name]={'virtual':virtual,'raw':size,'offset':ptr,'sha':hashlib.sha256(raw).hexdigest()}
+                  end=max(end,ptr+size) if size else end
+              return {'pe':pe,'timestamp':stamp,'symbols_ptr':symbols,'symbols_count':nsyms,'flags':flags,'section_count':count,'raw_sections_end':end,'trailing_bytes':len(b)-end},sections
+          a,sa=metadata(actual); r,sr=metadata(ref)
+          print('REFERENCE_HEADER='+json.dumps(r,sort_keys=True))
+          print('BUILT_HEADER='+json.dumps(a,sort_keys=True))
+          for n in sorted(set(sa)|set(sr)):
+              x,y=sa.get(n),sr.get(n)
+              print('SECTION_COMPARE='+json.dumps({'section':n,'shape_equal':bool(x and y and (x['virtual'],x['raw'],x['offset'])==(y['virtual'],y['raw'],y['offset'])),'raw_hash_equal':bool(x and y and x['sha']==y['sha'])},sort_keys=True))
+          if len(actual)==len(ref):
+              diff=[i for i,(x,y) in enumerate(zip(actual,ref)) if x!=y]
+              print('DIFFERENCE_SUMMARY='+json.dumps({'count':len(diff),'first':diff[0] if diff else None,'last':diff[-1] if diff else None,'header_timestamp_bytes_only':bool(diff) and all(a['pe']+8<=i<a['pe']+12 for i in diff)},sort_keys=True))
+          print('READ_ONLY_PUBLIC_METADATA_NO_ARTIFACT_NO_PUBLICATION')
+          PY
