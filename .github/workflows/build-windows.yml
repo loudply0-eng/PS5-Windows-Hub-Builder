@@ -1,4 +1,4 @@
-name: Build AnyPS5 Windows relinker
+name: Build AnyPS5 Windows PKG runtime
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ jobs:
   build-windows:
     if: github.actor == 'loudply0-eng'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: msys2 {0}
@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned MSYS2 toolchain environment
+        id: msys2
         uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
         with:
           msystem: UCRT64
@@ -39,14 +40,26 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
 
-      - name: Fetch upstream AnyPS5 source at fixed release
+      - name: Setup Rust for the separate PKG converter
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          target: x86_64-pc-windows-gnu
+
+      - name: Fetch upstream AnyPS5 and PKG converter at fixed commits
         run: |
           set -euo pipefail
           git clone --depth 1 --branch v0.1.5 https://github.com/boykopovar/AnyPS5.git upstream
+          git -C upstream submodule update --init --recursive --depth 1
           actual="$(git -C upstream rev-parse HEAD)"
           expected="62bd7dd61e2b8a7a59262c4c145edff549bae5b9"
           test "$actual" = "$expected"
           echo "Verified AnyPS5 v0.1.5 source: $actual"
+
+          git clone --depth 1 --branch v0.2.5 https://github.com/awake-devel/pkg-to-anyps5.git pkg-to-anyps5
+          helper_actual="$(git -C pkg-to-anyps5 rev-parse HEAD)"
+          helper_expected="2e9b12267840f9777f8d825335c4b4938160d9c4"
+          test "$helper_actual" = "$helper_expected"
+          echo "Verified pkg-to-anyps5 v0.2.5 source: $helper_actual"
 
       - name: Configure relinker-only Windows build
         run: |
@@ -68,31 +81,121 @@ jobs:
           set -euo pipefail
           ctest --test-dir build-relinker -L relinker --output-on-failure
 
-      - name: Prepare binaries, corresponding source and checksums
-        if: github.event_name == 'workflow_dispatch'
+      - name: Test Windows PKG picker script syntax
         run: |
           set -euo pipefail
-          test -f build-relinker/core/relinker/relinker.exe
-          mkdir -p dist
-          cp build-relinker/core/relinker/relinker.exe dist/relinker.exe
-          cp upstream/LICENSE dist/LICENSE-AnyPS5.txt
-          git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-source.zip HEAD
-          printf '%s\n' \
-            'PS5 Windows Hub - engine build preview' \
-            'Build scope: AnyPS5 relinker-only (not the complete game runtime)' \
-            'Upstream: https://github.com/boykopovar/AnyPS5' \
-            'Upstream tag: v0.1.5' \
-            'Upstream commit: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
-            'License: GPL-2.0-only' \
-            'The matching upstream source archive and license are included.' \
-            > dist/BUILD-INFO.txt
-          sha256sum dist/relinker.exe dist/AnyPS5-v0.1.5-source.zip > dist/SHA256SUMS.txt
+          powershell.exe -NoProfile -Command "[void][scriptblock]::Create((Get-Content -Raw 'scripts/Run-PS5-PKG.ps1'))"
 
-      - name: Upload Windows build artifact
-        if: github.event_name == 'workflow_dispatch'
+      - name: Test and build the separate PKG-to-AnyPS5 converter
+        run: |
+          set -euo pipefail
+          cargo test --locked --release --manifest-path pkg-to-anyps5/Cargo.toml
+          cargo build --locked --release --manifest-path pkg-to-anyps5/Cargo.toml --target x86_64-pc-windows-gnu
+          test -f pkg-to-anyps5/target/x86_64-pc-windows-gnu/release/pkg-to-anyps5.exe
+          pkg-to-anyps5/target/x86_64-pc-windows-gnu/release/pkg-to-anyps5.exe --version
+
+      - name: Prepare Windows dependency environment for the full build
+        run: |
+          set -euo pipefail
+          git_root="/c/Program Files/Git"
+          if [[ -d "$git_root/usr/bin" ]]; then
+            printf '%s\n' "$(cygpath -w "$git_root/usr/bin")" >> "$GITHUB_PATH"
+            printf '%s\n' "$(cygpath -w "$git_root/cmd")" >> "$GITHUB_PATH"
+            export PATH="$git_root/usr/bin:$git_root/cmd:$PATH"
+          fi
+          found_cert=0
+          for cert in \
+            "$git_root/ucrt64/etc/ssl/certs/ca-bundle.crt" \
+            "$git_root/mingw64/etc/ssl/certs/ca-bundle.crt" \
+            "$git_root/etc/ssl/certs/ca-bundle.crt"; do
+            if [[ -f "$cert" ]]; then
+              printf 'SSL_CERT_FILE=%s\n' "$(cygpath -m "$cert")" >> "$GITHUB_ENV"
+              echo "Using Git for Windows CA bundle: $cert"
+              found_cert=1
+              break
+            fi
+          done
+          if [[ "$found_cert" -ne 1 ]]; then
+            echo "::error::Git for Windows CA bundle was not found"
+            exit 1
+          fi
+          python_path="$(command -v python)"
+          test -n "$python_path"
+          echo "Python: $python_path"
+          echo "MINGW_PREFIX=$MINGW_PREFIX"
+
+      - name: Configure full AnyPS5 Windows runtime
+        run: |
+          set -euo pipefail
+          cmake -S upstream -B build-runtime -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DANYPS5_RELINKER_ONLY=OFF \
+            -DBUILD_TESTING=ON \
+            -DPython3_EXECUTABLE="$(cygpath -m "$(command -v python)")"
+
+      - name: Check full-build test registration
+        run: |
+          set -euo pipefail
+          python upstream/tools/check_test_registration.py build-runtime
+
+      - name: Build the complete AnyPS5 Windows tree
+        run: |
+          set -euo pipefail
+          cmake --build build-runtime --parallel 2
+          cmake --build build-runtime --target libs --parallel 2
+          test -f build-runtime/core/relinker/relinker.exe
+          test -f build-runtime/core/libs/libs/libc.prx
+          count="$(find build-runtime/core/libs/libs -maxdepth 1 -type f -name '*.prx' | wc -l)"
+          test "$count" -gt 0
+          echo "Built $count patched system PRX libraries"
+
+      - name: Run full AnyPS5 Windows tests
+        run: |
+          set -euo pipefail
+          ctest --test-dir build-runtime --output-on-failure --timeout 120 --parallel 4 --no-tests=error
+
+      - name: Stage the standalone PKG launcher and full AnyPS5 runtime
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          mkdir -p dist/AnyPS5-runtime/core/relinker dist/AnyPS5-runtime/core/libs/libs
+          cp build-runtime/core/relinker/relinker.exe dist/AnyPS5-runtime/core/relinker/
+          cp -a build-runtime/core/libs/libs/. dist/AnyPS5-runtime/core/libs/libs/
+          for runtime in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+            test -f "$MINGW_PREFIX/bin/$runtime"
+            cp "$MINGW_PREFIX/bin/$runtime" dist/AnyPS5-runtime/core/libs/libs/
+          done
+          cp pkg-to-anyps5/target/x86_64-pc-windows-gnu/release/pkg-to-anyps5.exe dist/
+          cp scripts/Run-PS5-PKG.ps1 dist/
+          cp scripts/Run-PS5-PKG.cmd dist/
+          cp upstream/LICENSE dist/LICENSE-AnyPS5-GPL-2.0.txt
+          cp pkg-to-anyps5/LICENSE dist/LICENSE-pkg-to-anyps5-GPL-3.0.txt
+          tar -czf dist/AnyPS5-v0.1.5-full-source.tar.gz --exclude=.git -C upstream .
+          tar -czf dist/pkg-to-anyps5-v0.2.5-source.tar.gz --exclude=.git -C pkg-to-anyps5 .
+          prx_count="$(find dist/AnyPS5-runtime/core/libs/libs -maxdepth 1 -type f -name '*.prx' | wc -l)"
+          test "$prx_count" -gt 0
+          test -f dist/AnyPS5-runtime/core/libs/libs/libc.prx
+          printf '%s\n' \
+            'PS5 Windows Hub - PKG to AnyPS5 Windows preview' \
+            'AnyPS5 upstream: v0.1.5 / 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
+            'PKG converter: pkg-to-anyps5 v0.2.5 / 2e9b12267840f9777f8d825335c4b4938160d9c4' \
+            "Patched system PRX libraries: $prx_count" \
+            'AnyPS5: GPL-2.0-only; standalone package converter: GPL-3.0-or-later.' \
+            'The converter is a separate process; no GPL-3 code is linked into AnyPS5.' \
+            'Supported input: readable debug FIH/NAPS packages only. Encrypted retail PFS and encrypted SELF are not decrypted.' \
+            'Kraken tANS, RLE and recursive entropy modes are not supported by the bundled converter.' \
+            'Converted app.exe still depends on title compatibility and implemented system APIs; this is not a universal game-boot guarantee.' \
+            'Use Run-PS5-PKG.cmd to choose a PKG/FPKG, prepare it and launch the generated app.exe.' \
+            > dist/BUILD-INFO.txt
+          (cd dist && sha256sum pkg-to-anyps5.exe Run-PS5-PKG.ps1 Run-PS5-PKG.cmd AnyPS5-runtime/core/relinker/relinker.exe AnyPS5-runtime/core/libs/libs/* *.tar.gz > SHA256SUMS.txt)
+
+      - name: Upload AnyPS5 PKG Windows package
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: PS5-Windows-Hub-Engine-Preview
+          name: PS5-Windows-Hub-PKG-Preview
           path: dist/
           if-no-files-found: error
           retention-days: 14
