@@ -1,0 +1,144 @@
+name: Reproduce official unmodified Windows library using original WinLibs
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-original-winlibs-library.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: original-winlibs-library-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  compare-public-library:
+    if: github.actor == 'loudply0-eng' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      WINLIBS_RELEASE: 15.2.0posix-14.0.0-ucrt-r7
+      WINLIBS_ZIP: winlibs-x86_64-posix-seh-gcc-15.2.0-mingw-w64ucrt-14.0.0-r7.zip
+      WINLIBS_SHA256: cb2fbad6162540cdf5e1facdce08d4dac359e8cf64f7f696a99274291763b815
+      EXPECTED_PUBLIC_SHA256: c0640aec9c65961b2f4cdefb0950cacfd87e2882e6953a7d203e118f3c8e48a4
+    steps:
+      - name: Fetch exact public upstream source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: boykopovar/AnyPS5
+          ref: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify source and original public compiler archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
+          echo 'PUBLIC_SOURCE_HEAD_VERIFIED'
+          git submodule status > "$RUNNER_TEMP/top-level-submodules.txt"
+          test "$(wc -l < "$RUNNER_TEMP/top-level-submodules.txt" | tr -d '[:space:]')" = 34
+          if grep -Eq '^[-+U]' "$RUNNER_TEMP/top-level-submodules.txt"; then
+            echo 'Unpinned or missing top-level dependency' >&2; exit 1
+          fi
+          git submodule status --recursive > "$RUNNER_TEMP/submodule-status.txt"
+          test "$(git -C 3rdparty/quickjs rev-parse HEAD)" = 6d46d07d04041b40f4f49eaa7fdebe44c314c699
+          test "$(git -C 3rdparty/quickjs config -f .gitmodules --get submodule.test262.update)" = none
+          # Pinned QuickJS marks its optional test262 corpus update=none.
+          awk '/^[+U]/{bad=1} /^-/ && $2!="3rdparty/quickjs/test262"{bad=1} END{exit bad}' "$RUNNER_TEMP/submodule-status.txt"
+          echo 'PUBLIC_PINNED_SUBMODULES_VERIFIED'
+          for prefix in ucrt64 mingw64; do
+            bundle="C:/Program Files/Git/$prefix/etc/ssl/certs/ca-bundle.crt"
+            if [ -f "$bundle" ]; then echo "SSL_CERT_FILE=$bundle" >> "$GITHUB_ENV"; break; fi
+          done
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
+          bytes="$(wc -c < "$RUNNER_TEMP/winlibs.zip" | tr -d '[:space:]')"
+          echo "WINLIBS_ARCHIVE_BYTES=$bytes"
+          test "$bytes" = 267593703
+          printf '%s  %s\n' "$WINLIBS_SHA256" "$RUNNER_TEMP/winlibs.zip" | sha256sum -c -
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs
+          echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
+
+      - name: Verify toolchain and configure original Release settings
+        run: |
+          set -euo pipefail
+          gcc --version
+          test "$(gcc -dumpfullversion)" = 15.2.0
+          g++ --version
+          test "$(g++ -dumpfullversion)" = 15.2.0
+          cmake --version
+          ninja --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+
+      - name: Compile only ordinary unmodified device SDK target and dependencies
+        # Reproduce the publicly verified historical link timestamp using GNU ld's
+        # documented SOURCE_DATE_EPOCH mechanism; do not modify output bytes.
+        env:
+          SOURCE_DATE_EPOCH: '1794404926'
+        run: |
+          set -euo pipefail
+          cmake --build build --target libMozaSDK --parallel 2
+          test -f build/core/libs/libs/unpatched/libMozaSDK.prx
+
+      - name: Compare unmodified target to official public asset member
+        id: compare
+        run: |
+          set -euo pipefail
+          p=build/core/libs/libs/unpatched/libMozaSDK.prx
+          bytes="$(wc -c < "$p" | tr -d '[:space:]')"
+          digest="$(sha256sum "$p" | cut -d' ' -f1)"
+          echo "PUBLIC_TARGET_BYTES=$bytes"
+          echo "PUBLIC_TARGET_SHA256=$digest"
+          if [ "$bytes" != 44659 ] || [ "$digest" != "$EXPECTED_PUBLIC_SHA256" ]; then
+            echo "PUBLIC_TARGET_EXACT_REPRODUCTION=False"
+            exit 1
+          fi
+          echo "PUBLIC_TARGET_EXACT_REPRODUCTION=True"
+          echo "NO_ARTIFACT_NO_INSTALL_NO_PUBLICATION"
+
+      - name: Diagnose only public target metadata when exact comparison fails
+        if: failure() && steps.compare.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/public-reference.zip" "https://github.com/boykopovar/AnyPS5/releases/download/v0.1.5/prx-windows-unpatched-v0.1.5.zip"
+          test "$(wc -c < "$RUNNER_TEMP/public-reference.zip" | tr -d '[:space:]')" = 119524652
+          printf '%s  %s\n' '56badf93fc5bd61ac38039873c0f341b0f6aebcd8de3c9d0967199630263b0e6' "$RUNNER_TEMP/public-reference.zip" | sha256sum -c -
+          python - "$RUNNER_TEMP/public-reference.zip" <<'PY'
+          import hashlib, json, pathlib, struct, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              members=[i for i in z.infolist() if pathlib.PurePosixPath(i.filename).name=='libMozaSDK.prx' and not i.is_dir()]
+              assert len(members)==1 and members[0].file_size==44659
+              ref=z.read(members[0])
+          assert hashlib.sha256(ref).hexdigest()=='c0640aec9c65961b2f4cdefb0950cacfd87e2882e6953a7d203e118f3c8e48a4'
+          actual=pathlib.Path('build/core/libs/libs/unpatched/libMozaSDK.prx').read_bytes()
+          def metadata(b):
+              pe=struct.unpack_from('<I',b,60)[0]
+              assert b[:2]==b'MZ' and b[pe:pe+4]==b'PE\x00\x00'
+              _, count, stamp, symbols, nsyms, optsize, flags=struct.unpack_from('<HHIIIHH',b,pe+4)
+              assert 0<count<100
+              sections={}
+              end=0
+              for i in range(count):
+                  offset=pe+24+optsize+i*40
+                  raw_name, virtual, va, size, ptr=struct.unpack_from('<8sIIII',b,offset)
+                  name=raw_name.rstrip(b'\x00').decode('ascii','replace')
+                  assert name not in sections and ptr+size<=len(b)
+                  raw=b[ptr:ptr+size]
+                  sections[name]={'virtual':virtual,'raw':size,'offset':ptr,'sha':hashlib.sha256(raw).hexdigest()}
+                  end=max(end,ptr+size) if size else end
+              return {'pe':pe,'timestamp':stamp,'symbols_ptr':symbols,'symbols_count':nsyms,'flags':flags,'section_count':count,'raw_sections_end':end,'trailing_bytes':len(b)-end},sections
+          a,sa=metadata(actual); r,sr=metadata(ref)
+          print('REFERENCE_HEADER='+json.dumps(r,sort_keys=True))
+          print('BUILT_HEADER='+json.dumps(a,sort_keys=True))
+          for n in sorted(set(sa)|set(sr)):
+              x,y=sa.get(n),sr.get(n)
+              print('SECTION_COMPARE='+json.dumps({'section':n,'shape_equal':bool(x and y and (x['virtual'],x['raw'],x['offset'])==(y['virtual'],y['raw'],y['offset'])),'raw_hash_equal':bool(x and y and x['sha']==y['sha'])},sort_keys=True))
+          if len(actual)==len(ref):
+              diff=[i for i,(x,y) in enumerate(zip(actual,ref)) if x!=y]
+              print('DIFFERENCE_SUMMARY='+json.dumps({'count':len(diff),'first':diff[0] if diff else None,'last':diff[-1] if diff else None,'header_timestamp_bytes_only':bool(diff) and all(a['pe']+8<=i<a['pe']+12 for i in diff)},sort_keys=True))
+          print('READ_ONLY_PUBLIC_METADATA_NO_ARTIFACT_NO_PUBLICATION')
+          PY
