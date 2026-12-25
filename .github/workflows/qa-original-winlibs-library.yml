@@ -75,6 +75,10 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
 
       - name: Compile only ordinary unmodified device SDK target and dependencies
+        # Reproduce the publicly verified historical link timestamp using GNU ld's
+        # documented SOURCE_DATE_EPOCH mechanism; do not modify output bytes.
+        env:
+          SOURCE_DATE_EPOCH: '1794404926'
         run: |
           set -euo pipefail
           cmake --build build --target libMozaSDK --parallel 2
