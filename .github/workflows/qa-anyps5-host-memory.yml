@@ -1,4 +1,4 @@
-name: Verify pinned AnyPS5 Windows memory and synchronization regressions
+name: Verify pinned AnyPS5 Windows graphics command fixtures
 
 on:
   push:
@@ -154,13 +154,13 @@ jobs:
           git -C upstream diff --check -- core/libs/CMakeLists.txt
           git -C upstream diff --stat -- core/libs/CMakeLists.txt
           echo 'WINDOWS_BUILD_LOCAL_LINKAGE_PATCH_APPLIED'
-          # Select Windows-supported upstream fixtures (macOS-only write_watch/guest_arena are excluded).
+          # Select upstream host-side graphics command fixtures; no GPU or game content.
           cmake -S upstream -B host-regression-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DANYPS5_RELINKER_ONLY=OFF -DBUILD_TESTING=ON
-          cmake --build host-regression-build --target guest_kernel_sys_vm_map_timestamp_tests guest_kernel_sys_barrier_tests agc_preparation_inputs_tests --parallel 2
-          regex='^(guest_kernel_sys_vm_map_timestamp|guest_kernel_sys_barrier|agc_preparation_inputs_concurrent|agc_preparation_inputs_failure)$'
+          cmake --build host-regression-build --target agc_nop_and_compute_event_tests agc_end_of_pipe_type_patch_tests agc_packet_info_tests --parallel 2
+          regex='^(agc_nop_and_compute_event|agc_end_of_pipe_type_patch|agc_packet_info_tests)$'
           ctest --test-dir host-regression-build -N -R "$regex" | tee "$work/host-regression-inventory.txt"
-          grep -Eq '^Total Tests:[[:space:]]+4[[:space:]]*$' "$work/host-regression-inventory.txt"
+          grep -Eq '^Total Tests:[[:space:]]+3[[:space:]]*$' "$work/host-regression-inventory.txt"
           ctest --test-dir host-regression-build --output-on-failure --no-tests=error -R "$regex" | tee "$work/host-regression-result.txt"
-          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/host-regression-result.txt")" -eq 4
-          echo 'PINNED_PUBLIC_ANYPS5_4_WINDOWS_MEMORY_SYNC_REGRESSIONS_PASSED'
+          test "$(grep -Ec 'Test[[:space:]]+#[[:space:]]*[0-9]+:.*Passed' "$work/host-regression-result.txt")" -eq 3
+          echo 'PINNED_PUBLIC_ANYPS5_3_WINDOWS_GRAPHICS_COMMAND_FIXTURES_PASSED'
           echo 'Scope: upstream Windows fixtures only; no gameplay, private code, artifact, signing, or release.'
