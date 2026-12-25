@@ -1,0 +1,116 @@
+name: Reproduce three ordinary public unmodified Windows libraries
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-original-winlibs-three-libraries.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: original-winlibs-three-libraries-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  compare-public-libraries:
+    if: github.actor == 'loudply0-eng' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    env:
+      WINLIBS_RELEASE: 15.2.0posix-14.0.0-ucrt-r7
+      WINLIBS_ZIP: winlibs-x86_64-posix-seh-gcc-15.2.0-mingw-w64ucrt-14.0.0-r7.zip
+      WINLIBS_SHA256: cb2fbad6162540cdf5e1facdce08d4dac359e8cf64f7f696a99274291763b815
+    steps:
+      - name: Fetch exact public upstream source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: boykopovar/AnyPS5
+          ref: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify source and original public compiler archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
+          echo 'PUBLIC_SOURCE_HEAD_VERIFIED'
+          git submodule status > "$RUNNER_TEMP/top-level-submodules.txt"
+          test "$(wc -l < "$RUNNER_TEMP/top-level-submodules.txt" | tr -d '[:space:]')" = 34
+          if grep -Eq '^[-+U]' "$RUNNER_TEMP/top-level-submodules.txt"; then
+            echo 'Unpinned or missing top-level dependency' >&2; exit 1
+          fi
+          git submodule status --recursive > "$RUNNER_TEMP/submodule-status.txt"
+          test "$(git -C 3rdparty/quickjs rev-parse HEAD)" = 6d46d07d04041b40f4f49eaa7fdebe44c314c699
+          test "$(git -C 3rdparty/quickjs config -f .gitmodules --get submodule.test262.update)" = none
+          # Pinned QuickJS marks its optional test262 corpus update=none.
+          awk '/^[+U]/{bad=1} /^-/ && $2!="3rdparty/quickjs/test262"{bad=1} END{exit bad}' "$RUNNER_TEMP/submodule-status.txt"
+          echo 'PUBLIC_PINNED_SUBMODULES_VERIFIED'
+          for prefix in ucrt64 mingw64; do
+            bundle="C:/Program Files/Git/$prefix/etc/ssl/certs/ca-bundle.crt"
+            if [ -f "$bundle" ]; then echo "SSL_CERT_FILE=$bundle" >> "$GITHUB_ENV"; break; fi
+          done
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
+          bytes="$(wc -c < "$RUNNER_TEMP/winlibs.zip" | tr -d '[:space:]')"
+          echo "WINLIBS_ARCHIVE_BYTES=$bytes"
+          test "$bytes" = 267593703
+          printf '%s  %s\n' "$WINLIBS_SHA256" "$RUNNER_TEMP/winlibs.zip" | sha256sum -c -
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs
+          echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
+
+      - name: Verify toolchain and configure original Release settings
+        run: |
+          set -euo pipefail
+          gcc --version
+          test "$(gcc -dumpfullversion)" = 15.2.0
+          g++ --version
+          test "$(g++ -dumpfullversion)" = 15.2.0
+          cmake --version
+          ninja --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+
+      - name: Authenticate official public reference archive
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/public-reference.zip" "https://github.com/boykopovar/AnyPS5/releases/download/v0.1.5/prx-windows-unpatched-v0.1.5.zip"
+          test "$(wc -c < "$RUNNER_TEMP/public-reference.zip" | tr -d '[:space:]')" = 119524652
+          printf '%s  %s\n' '56badf93fc5bd61ac38039873c0f341b0f6aebcd8de3c9d0967199630263b0e6' "$RUNNER_TEMP/public-reference.zip" | sha256sum -c -
+
+      - name: Build and verify each ordinary unmodified target independently
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/public-reference.zip" <<'PY'
+          import hashlib, json, os, pathlib, struct, subprocess, sys, zipfile
+          targets=('libSceNotificationClient','libSceHand','libSceAudio')
+          passed=0
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for target in targets:
+                  name=target+'.prx'
+                  matches=[i for i in z.infolist() if pathlib.PurePosixPath(i.filename).name==name and not i.is_dir()]
+                  assert len(matches)==1 and matches[0].file_size==44659
+                  reference=z.read(matches[0])
+                  pe=struct.unpack_from('<I',reference,60)[0]
+                  assert reference[:2]==b'MZ' and reference[pe:pe+4]==b'PE\x00\x00'
+                  epoch=struct.unpack_from('<I',reference,pe+8)[0]
+                  assert epoch>0
+                  expected=hashlib.sha256(reference).hexdigest()
+                  env={**os.environ,'SOURCE_DATE_EPOCH':str(epoch)}
+                  # Recreate historical public reference link time using GNU ld's
+                  # documented build environment. Never manipulate output bytes.
+                  result=subprocess.run(['cmake','--build','build','--target',target,'--parallel','2'],env=env)
+                  p=pathlib.Path('build/core/libs/libs/unpatched')/name
+                  if result.returncode or not p.is_file():
+                      print('PUBLIC_TARGET_RESULT='+json.dumps({'name':name,'epoch':epoch,'built':False,'exact':False}),flush=True)
+                      continue
+                  actual=hashlib.sha256(p.read_bytes()).hexdigest()
+                  exact=p.stat().st_size==len(reference) and actual==expected
+                  passed+=exact
+                  print('PUBLIC_TARGET_RESULT='+json.dumps({'name':name,'epoch':epoch,'built':True,'bytes':p.stat().st_size,'reference_sha256':expected,'actual_sha256':actual,'exact':exact},sort_keys=True),flush=True)
+          print('EXACT_PUBLIC_TARGETS='+str(passed)+'/3',flush=True)
+          print('NO_ARTIFACT_NO_INSTALL_NO_PUBLICATION',flush=True)
+          sys.exit(0 if passed==3 else 1)
+          PY
