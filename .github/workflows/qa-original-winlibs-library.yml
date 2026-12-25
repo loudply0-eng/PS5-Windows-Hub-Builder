@@ -39,13 +39,26 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
-          if git submodule status --recursive | grep -Eq '^[-+U]'; then exit 1; fi
+          echo 'PUBLIC_SOURCE_HEAD_VERIFIED'
+          git submodule status > "$RUNNER_TEMP/top-level-submodules.txt"
+          test "$(wc -l < "$RUNNER_TEMP/top-level-submodules.txt" | tr -d '[:space:]')" = 34
+          if grep -Eq '^[-+U]' "$RUNNER_TEMP/top-level-submodules.txt"; then
+            echo 'Unpinned or missing top-level dependency' >&2; exit 1
+          fi
+          git submodule status --recursive > "$RUNNER_TEMP/submodule-status.txt"
+          test "$(git -C 3rdparty/quickjs rev-parse HEAD)" = 6d46d07d04041b40f4f49eaa7fdebe44c314c699
+          test "$(git -C 3rdparty/quickjs config -f .gitmodules --get submodule.test262.update)" = none
+          # Pinned QuickJS marks its optional test262 corpus update=none.
+          awk '/^[+U]/{bad=1} /^-/ && $2!="3rdparty/quickjs/test262"{bad=1} END{exit bad}' "$RUNNER_TEMP/submodule-status.txt"
+          echo 'PUBLIC_PINNED_SUBMODULES_VERIFIED'
           for prefix in ucrt64 mingw64; do
             bundle="C:/Program Files/Git/$prefix/etc/ssl/certs/ca-bundle.crt"
             if [ -f "$bundle" ]; then echo "SSL_CERT_FILE=$bundle" >> "$GITHUB_ENV"; break; fi
           done
           curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
-          test "$(wc -c < "$RUNNER_TEMP/winlibs.zip" | tr -d '[:space:]')" = 267593703
+          bytes="$(wc -c < "$RUNNER_TEMP/winlibs.zip" | tr -d '[:space:]')"
+          echo "WINLIBS_ARCHIVE_BYTES=$bytes"
+          test "$bytes" = 267593703
           printf '%s  %s\n' "$WINLIBS_SHA256" "$RUNNER_TEMP/winlibs.zip" | sha256sum -c -
           7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs
           echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
