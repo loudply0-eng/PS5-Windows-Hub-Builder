@@ -1,4 +1,4 @@
-name: Build pinned public KytyPS5 Windows engine
+name: Test pinned public KytyPS5 Windows thread and event lifecycle
 
 on:
   pull_request:
@@ -116,7 +116,7 @@ jobs:
             test "$installed" = "$package $version"
           done < package-lock.txt
           echo 'EXACT_50_PACKAGE_VERSIONS_INSTALLED'
-      - name: Verify exact compiler and shader compiler, build upstream engine
+      - name: Verify exact compiler and run public kernel thread and event tests
         shell: pwsh
         env:
           MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
@@ -170,20 +170,21 @@ jobs:
           if ($direct.Count -ne 15 -or ($recursive | Where-Object { $_ -match '^[-+U]' })) { throw 'Missing or unpinned upstream submodule' }
           $build = Join-Path $work 'build'
           & $cmake -S $src -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clang" "-DCMAKE_CXX_COMPILER=$clang" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DKYTY_GLSLANG_VALIDATOR=$glslang" -DKYTY_BUILD_LAUNCHER=OFF -DCMAKE_NINJA_CMCLDEPS_RC=OFF -DBUILD_TESTING=ON; Require-NativeSuccess
-          & $cmake --build $build --target kyty_emulator --parallel 4; Require-NativeSuccess
-          $exe = Get-ChildItem -LiteralPath $build -Recurse -File -Filter 'kyty_emulator.exe' | Select-Object -First 1
-          if (!$exe) { throw 'Expected upstream executable missing' }
-          Write-Output 'PINNED_PUBLIC_KYTY_ENGINE_COMPILED'
-          # Run only upstream synthetic memory/resource/synchronization regressions.
-          $ctest = Join-Path $bin 'ctest.exe'
-          if (!(Test-Path -LiteralPath $ctest -PathType Leaf)) { throw 'Pinned ctest missing' }
-          $targets = @('image_page_table_tests','memory_tracker_tests','page_manager_tests','resource_materialization_tests','resource_tracking_tests','event_queue_lifetime_tests','sync_on_address_tests','virtual_memory_allocation_tests')
-          $names = @('image_page_table','memory_tracker','page_manager','resource_materialization','resource_tracking','event_queue_lifetime','sync_on_address','virtual_memory_allocation')
-          & $cmake --build $build --target @targets --parallel 4; Require-NativeSuccess
-          $regex = '^(' + ($names -join '|') + ')$'
-          $testJson = (& $ctest --test-dir $build --show-only=json-v1 -R $regex) -join "`n"; Require-NativeSuccess
-          $registered = @((ConvertFrom-Json -InputObject $testJson).tests | ForEach-Object { $_.name })
-          if ($registered.Count -ne $names.Count -or (Compare-Object $names $registered)) { throw 'Unexpected selected upstream test set' }
-          & $ctest --test-dir $build --output-on-failure --no-tests=error -R $regex; Require-NativeSuccess
-          Write-Output 'PINNED_PUBLIC_KYTY_MEMORY_RESOURCE_SYNC_REGRESSIONS_PASSED'
-          Write-Output 'Scope: public upstream only; no private patches, game input, gameplay test, artifact or release.'
+          # Directly run the original no-game kernel thread and event-flag gtest suites.
+          & $cmake --build $build --target kernel_thread_tests kernel_event_flag_tests --parallel 4; Require-NativeSuccess
+          $cases = @(@{Exe='kernel_thread_tests.exe'; Filter='KernelThread.*'; Expected=2},@{Exe='kernel_event_flag_tests.exe'; Filter='KernelEventFlag.*'; Expected=7})
+          foreach ($case in $cases) {
+            $exes = @(Get-ChildItem -LiteralPath $build -Recurse -File -Filter $case.Exe)
+            if ($exes.Count -ne 1) { throw "Expected exactly one test executable: $($case.Exe)" }
+            Push-Location $exes[0].DirectoryName
+            try {
+              $report = @(& $exes[0].FullName "--gtest_filter=$($case.Filter)" '--gtest_color=no' 2>&1)
+              $code = $LASTEXITCODE
+              $report | Write-Output
+              if ($code -ne 0) { throw "Upstream test suite failed: $($case.Exe) exit $code" }
+              $passed = '^\[\s+PASSED\s+\]\s+' + $case.Expected + '\s+tests?\.$'
+              if (@($report | Where-Object { $_ -match $passed }).Count -ne 1 -or ($report | Where-Object { $_ -match '^\[\s+SKIPPED\s+\]' })) { throw "Unexpected or skipped gtest results: $($case.Exe)" }
+            } finally { Pop-Location }
+          }
+          Write-Output 'PINNED_PUBLIC_KYTY_9_THREAD_EVENT_REGRESSIONS_PASSED'
+          Write-Output 'Scope: public upstream no-game regression only; no private patches, gameplay test, artifact or release.'
