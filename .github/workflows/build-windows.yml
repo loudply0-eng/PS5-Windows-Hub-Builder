@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ps5-windows-hub-build
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-windows:
@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        shell: msys2 {0}
+        shell: pwsh
 
     steps:
       - name: Checkout builder workflow
@@ -39,60 +39,375 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
 
-      - name: Fetch upstream AnyPS5 source at fixed release
+      - name: Install .NET 10 NativeAOT toolchain
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Visual Studio x64 native toolchain
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+
+      - name: Build shared Kraken decoder plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --info
+          dotnet publish native/kraken/ABRJKrakenDecoder.csproj `
+            -c Release -r win-x64 `
+            -p:NativeLib=Shared -p:SelfContained=true -p:PublishAot=true `
+            -o dist-kraken
+          if (-not (Test-Path 'dist-kraken/ABRJKrakenDecoder.dll')) {
+            throw 'NativeAOT did not produce ABRJKrakenDecoder.dll'
+          }
+
+      - name: Build source-backed ABRJ package provider
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cmake -S vendor/abrj -B build-package-provider -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-package-provider --parallel 2
+          test -f build-package-provider/ABRJPackageProvider.dll
+
+      - name: Fetch and patch upstream AnyPS5 source at fixed release
+        shell: msys2 {0}
         run: |
           set -euo pipefail
           git clone --depth 1 --branch v0.1.5 https://github.com/boykopovar/AnyPS5.git upstream
+          git -C upstream submodule update --init --recursive --depth 1 --jobs 8
           actual="$(git -C upstream rev-parse HEAD)"
           expected="62bd7dd61e2b8a7a59262c4c145edff549bae5b9"
           test "$actual" = "$expected"
-          echo "Verified AnyPS5 v0.1.5 source: $actual"
+          cp patches/anyps5/core/libs/prx/libc/include/AppArchive.hpp upstream/core/libs/prx/libc/include/AppArchive.hpp
+          cp patches/anyps5/core/libs/prx/libc/src/AppArchive.cpp upstream/core/libs/prx/libc/src/AppArchive.cpp
+          cp patches/anyps5/core/libs/prx/libc/src/FileAndHeap.cpp upstream/core/libs/prx/libc/src/FileAndHeap.cpp
+          cp patches/anyps5/core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp upstream/core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp
+          cp patches/anyps5/core/relinker/cli/include/Cli.hpp upstream/core/relinker/cli/include/Cli.hpp
+          cp patches/anyps5/core/relinker/cli/src/CliArgs.cpp upstream/core/relinker/cli/src/CliArgs.cpp
+          cp patches/anyps5/core/relinker/cli/src/Autorun.cpp upstream/core/relinker/cli/src/Autorun.cpp
+          cp patches/anyps5/core/relinker/main.cpp upstream/core/relinker/main.cpp
+          python - <<'PY'
+          from pathlib import Path
+          path = Path("upstream/cmake/LibXml2.cmake")
+          source = path.read_text(encoding="utf-8")
+          anchor = "    add_subdirectory(${CMAKE_SOURCE_DIR}/3rdparty/libxml2 ${CMAKE_BINARY_DIR}/3rdparty/libxml2 EXCLUDE_FROM_ALL)\n"
+          fix = anchor + """    foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+                  get_target_property(libraries LibXml2 ${property})
+                  if(libraries)
+                      list(REMOVE_ITEM libraries windows_seh_personalities)
+                      set_property(TARGET LibXml2 PROPERTY ${property} "${libraries}")
+                  endif()
+              endforeach()
+          """
+          if source.count(anchor) != 1:
+              raise SystemExit("Pinned LibXml2.cmake no longer matches the expected Windows SEH export fix anchor.")
+          path.write_text(source.replace(anchor, fix, 1), encoding="utf-8", newline="\n")
+          PY
+          git -C upstream config user.name "PS5 Windows Hub Builder"
+          git -C upstream config user.email "builder@users.noreply.github.com"
+          git -C upstream add core/libs/prx/libc/include/AppArchive.hpp core/libs/prx/libc/src/AppArchive.cpp core/libs/prx/libc/src/FileAndHeap.cpp core/libs/prx/libkernel/DirectMemory/PosixMemory.cpp core/relinker/cli/include/Cli.hpp core/relinker/cli/src/CliArgs.cpp core/relinker/cli/src/Autorun.cpp core/relinker/main.cpp cmake/LibXml2.cmake
+          git -C upstream commit -m "Add source-backed ABRJ PKG/FPKG app0 provider"
+          echo "Verified and patched AnyPS5 v0.1.5 source: $actual"
 
-      - name: Configure relinker-only Windows build
+      - name: Configure full AnyPS5 Windows runtime
+        shell: msys2 {0}
         run: |
           set -euo pipefail
-          cmake -S upstream -B build-relinker -G Ninja \
+          cmake -S upstream -B build-anyps5 -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
             -DCMAKE_C_COMPILER=gcc \
             -DCMAKE_CXX_COMPILER=g++ \
-            -DANYPS5_RELINKER_ONLY=ON \
-            -DBUILD_TESTING=ON
+            '-DANYPS5_AGC_EXECUTION_TESTS=F16ToF32Unpack;F64FmaSubnormals;RegistrationPrepareShutdown'
 
-      - name: Build
+      - name: Verify test registration
+        shell: msys2 {0}
         run: |
           set -euo pipefail
-          cmake --build build-relinker --parallel 2
+          python upstream/tools/check_test_registration.py build-anyps5
 
-      - name: Run relinker tests
+      - name: Build full AnyPS5 runtime
+        shell: msys2 {0}
         run: |
           set -euo pipefail
-          ctest --test-dir build-relinker -L relinker --output-on-failure
+          cmake --build build-anyps5 --parallel 2
+          cmake --build build-anyps5 --target libs --parallel 2
 
-      - name: Prepare binaries, corresponding source and checksums
-        if: github.event_name == 'workflow_dispatch'
+      - name: Run AnyPS5 relinker tests
+        shell: msys2 {0}
         run: |
           set -euo pipefail
-          test -f build-relinker/core/relinker/relinker.exe
-          mkdir -p dist
-          cp build-relinker/core/relinker/relinker.exe dist/relinker.exe
+          ctest --test-dir build-anyps5 -L relinker --output-on-failure --timeout 120 --parallel 4 --no-tests=error
+
+      - name: Prepare full engine binaries, corresponding source and checksums
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test -f build-anyps5/core/relinker/relinker.exe
+          test -f build-package-provider/ABRJPackageProvider.dll
+          test -f dist-kraken/ABRJKrakenDecoder.dll
+          mkdir -p dist/runtime
+          cp build-anyps5/core/relinker/relinker.exe dist/runtime/
+          while IFS= read -r -d '' dll; do
+            name="$(basename "$dll")"
+            destination="dist/runtime/$name"
+            if [ -f "$destination" ]; then
+              cmp -s "$dll" "$destination" || { echo "Conflicting runtime DLL name: $name" >&2; exit 1; }
+            else
+              cp "$dll" "$destination"
+            fi
+          done < <(find build-anyps5 -type f -iname '*.dll' ! -path '*/tests/*' ! -path '*/CMakeFiles/*' -print0)
+          cp build-package-provider/ABRJPackageProvider.dll dist/runtime/
+          cp dist-kraken/ABRJKrakenDecoder.dll dist/runtime/
+          cp scripts/Build-And-Run-Pkg.ps1 dist/runtime/
+          cp scripts/Run-AnyPS5-PKG.ps1 dist/runtime/
+          cp scripts/Run-AnyPS5-PKG.cmd dist/runtime/
+          for name in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll libatomic-1.dll; do
+            if [ -f "/ucrt64/bin/$name" ]; then cp "/ucrt64/bin/$name" dist/runtime/; fi
+          done
           cp upstream/LICENSE dist/LICENSE-AnyPS5.txt
-          git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-source.zip HEAD
+          cp licenses/ProsperoPkgTool-MIT.txt dist/
+          cp licenses/ABRJ-Package-Provider-MIT.txt dist/
+          git -C upstream archive --format=zip --output=../dist/AnyPS5-v0.1.5-ABRJ-source.zip HEAD
+          git archive --format=zip --output=dist/PS5-Windows-Hub-Builder-source.zip HEAD
           printf '%s\n' \
-            'PS5 Windows Hub - engine build preview' \
-            'Build scope: AnyPS5 relinker-only (not the complete game runtime)' \
+            'PS5 Windows Hub - full AnyPS5 package-provider integration preview' \
+            'Build scope: AnyPS5 full Windows runtime plus source-backed ABRJ PKG/FPKG app0 provider and Kraken decoder' \
+            'Package runtime access uses ABRJ_APP0_PKG and reads the original package by range.' \
+            'Run Run-AnyPS5-PKG.cmd to choose a .pkg/.fpkg and convert/autorun through AnyPS5.' \
+            'No real PS5 game boot has been verified; encrypted retail packages and unsupported SELF/codec variants remain unsupported.' \
             'Upstream: https://github.com/boykopovar/AnyPS5' \
             'Upstream tag: v0.1.5' \
-            'Upstream commit: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
-            'License: GPL-2.0-only' \
-            'The matching upstream source archive and license are included.' \
+            'Upstream base commit: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9' \
+            'AnyPS5 license: GPL-2.0-only' \
+            'Kraken decoder license: MIT (notice included).' \
+            'Patched upstream source and matching Builder source are included.' \
             > dist/BUILD-INFO.txt
-          sha256sum dist/relinker.exe dist/AnyPS5-v0.1.5-source.zip > dist/SHA256SUMS.txt
+          find dist -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > dist/SHA256SUMS.txt
 
       - name: Upload Windows build artifact
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: PS5-Windows-Hub-Engine-Preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-kyty-windows:
+    if: github.actor == 'loudply0-eng'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout PS5 Windows Hub Builder
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install pinned MSYS2 package-provider toolchain
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-lld
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Install .NET 10 NativeAOT toolchain
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Visual Studio x64 SDK environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+
+      - name: Install Vulkan SDK when missing
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:VULKAN_SDK -or -not (Test-Path (Join-Path $env:VULKAN_SDK 'Bin/glslangValidator.exe'))) {
+            choco install vulkan-sdk --yes --no-progress
+            $sdk = Get-ChildItem 'C:\VulkanSDK' -Directory |
+              Sort-Object Name -Descending |
+              Select-Object -First 1
+            if (-not $sdk) { throw 'Vulkan SDK installation directory was not found.' }
+            $env:VULKAN_SDK = $sdk.FullName
+            Add-Content -Path $env:GITHUB_ENV -Value "VULKAN_SDK=$($sdk.FullName)"
+          }
+          $glslang = Join-Path $env:VULKAN_SDK 'Bin'
+          $validator = Join-Path $glslang 'glslangValidator.exe'
+          if (-not (Test-Path $validator)) {
+            throw 'glslangValidator.exe is missing from the Vulkan SDK.'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $glslang
+          Add-Content -Path $env:GITHUB_ENV -Value "KYTY_GLSLANG_VALIDATOR=$validator"
+          $sdkBin = $env:WindowsSdkVerBinPath
+          if (-not $sdkBin) { throw 'WindowsSdkVerBinPath is missing from the Visual Studio SDK environment.' }
+          $rc = Join-Path $sdkBin 'x64/rc.exe'
+          $mt = Join-Path $sdkBin 'x64/mt.exe'
+          if (-not (Test-Path $rc)) { throw "Windows SDK resource compiler is missing: $rc" }
+          if (-not (Test-Path $mt)) { throw "Windows SDK manifest tool is missing: $mt" }
+          Add-Content -Path $env:GITHUB_ENV -Value "KYTY_RC=$rc"
+          Add-Content -Path $env:GITHUB_ENV -Value "KYTY_MT=$mt"
+          if (-not (Get-Command clang-cl.exe -ErrorAction SilentlyContinue)) {
+            throw 'clang-cl.exe is missing from the Visual Studio toolchain.'
+          }
+          glslangValidator --version
+          clang-cl --version
+
+      - name: Build source-backed ABRJ PKG provider
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cmake -S vendor/abrj -B build-package-provider -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-package-provider --parallel 2
+          test -f build-package-provider/ABRJPackageProvider.dll
+
+      - name: Build shared Kraken decoder plugin
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish native/kraken/ABRJKrakenDecoder.csproj `
+            -c Release -r win-x64 `
+            -p:NativeLib=Shared -p:SelfContained=true -p:PublishAot=true `
+            -o dist-kraken
+          if (-not (Test-Path 'dist-kraken/ABRJKrakenDecoder.dll')) {
+            throw 'NativeAOT did not produce ABRJKrakenDecoder.dll'
+          }
+
+      - name: Fetch pinned KytyPS5 source and apply direct PKG backend
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/KytyPS5/KytyPS5.git upstream
+          git -C upstream fetch --depth 1 origin 61db2f8874d4a94fd2908a87cefa973ddc48ef6e
+          git -C upstream checkout --detach 61db2f8874d4a94fd2908a87cefa973ddc48ef6e
+          git -C upstream submodule update --init --recursive --depth 1 --jobs 8
+          python patches/kytyps5/apply_direct_pkg_patch.py upstream
+          git -C upstream config user.name "PS5 Windows Hub Builder"
+          git -C upstream config user.email "builder@users.noreply.github.com"
+          git -C upstream add src/common/archive.cpp src/main.cpp tests/ArchiveFileTests.cpp
+          git -C upstream commit -m "Add read-only ABRJ PKG/FPKG archive backend"
+          echo "Patched KytyPS5 source at pinned commit 61db2f8874d4a94fd2908a87cefa973ddc48ef6e"
+
+      - name: Verify MSYS2 Clang 22+ and expose runtime paths
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test -f /ucrt64/bin/clang-cl.exe
+          test -f /ucrt64/bin/lld-link.exe
+          compiler="$(cygpath -w /ucrt64/bin/clang-cl.exe)"
+          linker="$(cygpath -w /ucrt64/bin/lld-link.exe)"
+          version="$(clang-cl --version | awk 'NR == 1 { for (i = 1; i <= NF; ++i) if ($i == "version") { split($(i + 1), v, "."); print v[1]; exit } }')"
+          test -n "$version"
+          test "$version" -ge 22
+          clang-cl --version
+          lld-link --version
+          echo "KYTY_CLANG_CL=$compiler" >> "$GITHUB_ENV"
+          echo "KYTY_LLD_LINK=$linker" >> "$GITHUB_ENV"
+          echo "UCRT_BIN=$(cygpath -w /ucrt64/bin)" >> "$GITHUB_ENV"
+          echo "$(cygpath -w /ucrt64/bin)" >> "$GITHUB_PATH"
+
+      - name: Configure KytyPS5 Windows emulator
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          glslang_validator="$(cygpath -u "$KYTY_GLSLANG_VALIDATOR")"
+          test -x "$glslang_validator"
+          "$glslang_validator" --version
+          compiler="$(cygpath -u "$KYTY_CLANG_CL")"
+          linker="$(cygpath -u "$KYTY_LLD_LINK")"
+          rc="$KYTY_RC"
+          mt="$KYTY_MT"
+          test -x "$compiler"
+          test -x "$linker"
+          test -f "$rc"
+          test -f "$mt"
+          "$compiler" --version
+          cmake -S upstream -B build-kyty -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER="$compiler" \
+            -DCMAKE_CXX_COMPILER="$compiler" \
+            -DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc \
+            -DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc \
+            -DCMAKE_LINKER="$linker" \
+            -DCMAKE_RC_COMPILER:FILEPATH="$rc" \
+            -DCMAKE_MT:FILEPATH="$mt" \
+            -DKYTY_GLSLANG_VALIDATOR:FILEPATH="$glslang_validator" \
+            -DKYTY_BUILD_LAUNCHER=OFF \
+            -DKYTY_BUILD_ORIGIN=Fork \
+            -DKYTY_BUILD_REPOSITORY=loudply0-eng/PS5-Windows-Hub-Builder
+
+      - name: Build KytyPS5 emulator and regression tests
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cmake --build build-kyty --target kyty_emulator kyty_tests --parallel 2
+
+      - name: Run KytyPS5 regression tests
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          ctest --test-dir build-kyty --output-on-failure --no-tests=error
+
+      - name: Install KytyPS5 and stage package runtimes
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'dist/kyty' | Out-Null
+          cmake --install build-kyty --prefix "$PWD/dist/kyty"
+          $emulator = Get-ChildItem 'dist/kyty' -Filter 'kyty_emulator.exe' -Recurse |
+            Select-Object -First 1
+          if (-not $emulator) { throw 'Installed kyty_emulator.exe was not found.' }
+          $runtime = $emulator.DirectoryName
+          Copy-Item 'build-package-provider/ABRJPackageProvider.dll' $runtime
+          Copy-Item 'dist-kraken/ABRJKrakenDecoder.dll' $runtime
+          Copy-Item 'scripts/Run-Kyty-PKG.ps1' $runtime
+          Copy-Item 'scripts/Run-Kyty-PKG.cmd' $runtime
+          $ucrt = $env:UCRT_BIN
+          foreach ($name in @('libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll','libatomic-1.dll')) {
+            $source = Join-Path $ucrt $name
+            if (Test-Path $source) { Copy-Item $source $runtime -Force }
+          }
+          Copy-Item 'upstream/LICENSE' 'dist/LICENSE-KytyPS5-GPL-2.0.txt'
+          Copy-Item 'licenses/ProsperoPkgTool-MIT.txt' 'dist/'
+          Copy-Item 'licenses/ABRJ-Package-Provider-MIT.txt' 'dist/'
+          @(
+            'PS5 Windows Hub - KytyPS5 direct PKG/FPKG integration preview'
+            'Engine: KytyPS5, pinned upstream commit 61db2f8874d4a94fd2908a87cefa973ddc48ef6e'
+            'Direct package backend: ABRJ source-backed app0 reader, no full extraction to ZAR.'
+            'The Windows ArchiveReader opens PKG/FPKG and streams app0 files by range.'
+            'ABRJPackageProvider.dll and ABRJKrakenDecoder.dll must remain beside kyty_emulator.exe.'
+            'Build origin is Fork; this does not impersonate an official upstream KytyPS5 build.'
+            'No real PS5 game boot has been verified.'
+            'Encrypted retail packages, SELF/fSELF decryption and unsupported codecs remain unsupported.'
+            'Run Run-Kyty-PKG.cmd to choose a .pkg/.fpkg in a Windows file picker and start the emulator.'
+            'Only the synthetic extension-dispatch regression and source/build checks are automated here.'
+          ) | Set-Content -Encoding utf8 'dist/BUILD-INFO-KytyPS5.txt'
+          git -C upstream archive --format=zip --output="$PWD/dist/KytyPS5-patched-source.zip" HEAD
+          git archive --format=zip --output=dist/PS5-Windows-Hub-Builder-source.zip HEAD
+
+      - name: Generate SHA-256 checksums
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          find dist -type f ! -name 'SHA256SUMS.txt' -print0 |
+            sort -z | xargs -0 sha256sum > dist/SHA256SUMS.txt
+
+      - name: Upload KytyPS5 Windows PKG preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PS5-Windows-Hub-KytyPS5-PKG-Preview
           path: dist/
           if-no-files-found: error
           retention-days: 14
