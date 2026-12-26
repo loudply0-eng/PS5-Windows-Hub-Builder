@@ -572,6 +572,9 @@ internal static class DiagnosticsSettingsQa
                 if (Directory.Exists(runtimeRoot) && !Directory.EnumerateFileSystemEntries(runtimeRoot).Any()) Directory.Delete(runtimeRoot);
                 if (Directory.Exists(gamesRoot) && !Directory.EnumerateFileSystemEntries(gamesRoot).Any()) Directory.Delete(gamesRoot);
             }
+#if QA_STABLE_SHAPE
+            if(assertions!=149) throw new InvalidDataException("Expected 149 actual preview assertions.");
+#endif
             Console.WriteLine("PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=" + assertions);
             Console.WriteLine("NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION");
             return 0;
