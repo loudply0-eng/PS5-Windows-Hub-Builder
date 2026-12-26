@@ -45,8 +45,8 @@ internal sealed class MainForm : Form
         RightToLeftLayout = true;
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(16), BackColor = BackColor };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
@@ -54,7 +54,7 @@ internal sealed class MainForm : Form
 
         var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
             Margin = new Padding(0), BackColor = BackColor };
-        heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 49));
+        heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         heading.Controls.Add(new Label { Name = "PreviewHeading", Text = "PS5 WINDOWS HUB", Dock = DockStyle.Fill,
             Font = new Font("Segoe UI", 23F, FontStyle.Bold), ForeColor = Color.White,
