@@ -84,13 +84,13 @@ internal sealed class MainForm : Form
             Margin = new Padding(0), RightToLeft = RightToLeft.Yes, BackColor = PreviewTheme.Canvas };
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 192));
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var sidebar = new TableLayoutPanel { Name = "PreviewSidebar", Dock = DockStyle.Fill, ColumnCount = 1, RowCount = sandboxConfig is null ? 5 : 6,
+        var sidebar = new TableLayoutPanel { Name = "PreviewSidebar", Dock = DockStyle.Fill, ColumnCount = 1, RowCount = sandboxConfig is null ? 5 : 7,
             Padding = new Padding(9), Margin = new Padding(8, 0, 0, 0), BackColor = PreviewTheme.Surface };
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-        if (sandboxConfig is not null) sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        if (sandboxConfig is not null) { sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56)); sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56)); }
         sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         sidebar.Controls.Add(new Label { Name = "SettingsCaption", Text = "الإعدادات", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 14F, FontStyle.Bold),
             ForeColor = PreviewTheme.Text, TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(6,0,6,0) }, 0, 0);
@@ -116,10 +116,14 @@ internal sealed class MainForm : Form
         AddView("Integrity", "سلامة الملفات", integrity, 1);
         AddView("GameLog", "تحليل سجل اللعبة", logs, 2);
         AddView("Games", sandboxConfig is null ? "الألعاب · غير متاحة" : "مكتبة الألعاب", games, 3);
-        if (sandboxConfig is not null) AddView("Update", "فحص التحديث", new SandboxUpdatePage(), 4);
+        if (sandboxConfig is not null)
+        {
+            AddView("Update", "فحص التحديث", new SandboxUpdatePage(), 4);
+            AddView("State", "توافق البيانات", new HubStateCompatibilityPage(sandboxConfig.StateShadowPin), 5);
+        }
         sidebar.Controls.Add(new Label { Name = "SidebarNote", Text = "قراءة محلية فقط\nلا تثبيت ولا رفع",
             Dock = DockStyle.Fill, ForeColor = PreviewTheme.Muted, Font = new Font("Segoe UI", 10F),
-            TextAlign = ContentAlignment.BottomRight, Margin = new Padding(6,0,6,6) }, 0, sandboxConfig is null ? 4 : 5);
+            TextAlign = ContentAlignment.BottomRight, Margin = new Padding(6,0,6,6) }, 0, sandboxConfig is null ? 4 : 6);
         workspace.Controls.Add(sidebar, 0, 0);
         workspace.Controls.Add(content, 1, 0);
         root.Controls.Add(workspace, 0, 2);
