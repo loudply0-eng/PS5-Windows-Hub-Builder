@@ -35,10 +35,10 @@ internal static class OriginalPortUiQa
         var code="STARTUP";
         try
         {
-            Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             string dll=Path.Combine(root,mode,"PS5-Windows-Hub.dll");
             var asm=Assembly.LoadFrom(dll);
             Require(asm.GetName().Name=="PS5-Windows-Hub"&&asm.GetName().Version.ToString()=="0.1.6.0","ASSEMBLY_IDENTITY");
+            asm.GetType("ApplicationConfiguration",true).GetMethod("Initialize",BindingFlags.Public|BindingFlags.Static).Invoke(null,null);
             using var form=(Form)Activator.CreateInstance(asm.GetType("PS5WindowsHub.MainForm",true),true);
             form.Text+=" | isolated QA only";
             form.Show();Pump();
