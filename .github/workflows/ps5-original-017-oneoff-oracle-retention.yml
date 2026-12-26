@@ -99,7 +99,7 @@ jobs:
           $work=Assert-PhysicalDirectory (Join-Path $parent 'ps5-original-source-oneoff-20261226')
           $uploader=Join-Path $work 'Hub-QA-Ingress-Windows.py'
           & python -B -c "import pathlib,subprocess,sys; p=pathlib.Path(sys.argv[1]); p.touch(exist_ok=False); p.write_bytes(subprocess.check_output(['git','show','HEAD:tools/Hub-QA-Ingress-Windows.py']))" $uploader
-          if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $uploader -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd3a3c82b954fcb675234908a7af5d00349fcd2be5c90eafdb7328098e7958f2b'){throw 'EXACT_REVIEWED_UPLOADER_PIN_MISMATCH'}
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $uploader -Algorithm SHA256).Hash.ToLowerInvariant() -cne '333f403c66040c3389cb8b0ae28d4a9105264ed7aaa8478aba4d00924cedbe4c'){throw 'EXACT_REVIEWED_UPLOADER_PIN_MISMATCH'}
           & python -B $uploader --selftest
           if($LASTEXITCODE -ne 0){throw 'SYNTHETIC_INGRESS_TOOLCHAIN_REFUSED'}
       - name: Build original-source 0.1.7 candidate and two-member bundle in private runner scratch
@@ -175,7 +175,7 @@ jobs:
           $work=Assert-PhysicalDirectory (Join-Path $parent 'ps5-original-source-oneoff-20261226')
           $uploader=Join-Path $work 'Hub-QA-Ingress-Windows.py'
           $package=Join-Path $work 'PS5-Windows-Hub-0.1.7.zip'
-          if((Get-FileHash -LiteralPath $uploader -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd3a3c82b954fcb675234908a7af5d00349fcd2be5c90eafdb7328098e7958f2b'){throw 'EXACT_REVIEWED_UPLOADER_PIN_MISMATCH'}
+          if((Get-FileHash -LiteralPath $uploader -Algorithm SHA256).Hash.ToLowerInvariant() -cne '333f403c66040c3389cb8b0ae28d4a9105264ed7aaa8478aba4d00924cedbe4c'){throw 'EXACT_REVIEWED_UPLOADER_PIN_MISMATCH'}
           if($env:EXPECTED_PUBLIC_COMMIT -cnotmatch '^[0-9a-f]{40}$' -or $env:EXPECTED_PUBLIC_COMMIT -cne $env:GITHUB_SHA -or $env:EXPIRY_EPOCH -cnotmatch '^[0-9]{10}$' -or $env:KEY_FINGERPRINT -cnotmatch '^SHA256:[A-Za-z0-9+/]{43}$' -or $env:CERT_SHA256 -cnotmatch '^[0-9a-f]{64}$'){throw 'INGRESS_METADATA_PIN_INVALID'}
           & python -B $uploader --app ps5 --package $package --size 66235040 --sha256 '5685426e8f56db80dd4c5a0f3da78db710f9d35774c30fc31ed50f63a7ec9403' --expires $env:EXPIRY_EPOCH --key-fingerprint $env:KEY_FINGERPRINT --cert-sha256 $env:CERT_SHA256 --expected-commit $env:EXPECTED_PUBLIC_COMMIT
           if($LASTEXITCODE -ne 0){throw 'PRIVATE_ONE_USE_RETENTION_FAILED'}
