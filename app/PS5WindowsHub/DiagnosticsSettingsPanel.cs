@@ -83,9 +83,9 @@ internal sealed class DiagnosticsSettingsPanel : UserControl
         Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F), WordWrap = true, BackColor = Color.White,
         ForeColor = Color.FromArgb(28, 43, 63), RightToLeft = RightToLeft.No
     };
-    private readonly PreviewReadableButton choose = new() { Name = "DiagnosticChoose", Text = "اختيار مجلد البرنامج", Dock = DockStyle.Fill };
-    private readonly PreviewReadableButton scan = new() { Name = "DiagnosticScan", Text = "فحص الملفات", Dock = DockStyle.Fill, Enabled = false };
-    private readonly PreviewReadableButton copy = new() { Name = "DiagnosticCopy", Text = "نسخ التقرير", Dock = DockStyle.Fill, Enabled = false };
+    private readonly PreviewReadableButton choose = new() { Name = "DiagnosticChoose", Text = "١. اختيار مجلد البرنامج", Dock = DockStyle.Fill };
+    private readonly PreviewReadableButton scan = new() { Name = "DiagnosticScan", Text = "٢. فحص الملفات", Dock = DockStyle.Fill, Enabled = false };
+    private readonly PreviewReadableButton copy = new() { Name = "DiagnosticCopy", Text = "٣. نسخ التقرير", Dock = DockStyle.Fill, Enabled = false };
     private bool busy;
 
     internal DiagnosticsSettingsPanel(DiagnosticBaseline? reference = null)
@@ -122,11 +122,18 @@ internal sealed class DiagnosticsSettingsPanel : UserControl
             button.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
             button.RightToLeft = RightToLeft.Yes;
             button.TextAlign = ContentAlignment.MiddleCenter;
-            button.MinimumSize = new Size(0, 36);
+            button.MinimumSize = new Size(0, 38);
             button.Margin = new Padding(4);
             button.Cursor = Cursors.Hand;
             button.UseVisualStyleBackColor = false;
         }
+        // Distinct action hierarchy: selection and copy secondary; the actual scan is the primary action.
+        choose.BackColor = Color.FromArgb(43, 62, 89);
+        choose.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 84, 121);
+        scan.BackColor = Color.FromArgb(26, 92, 175);
+        scan.FlatAppearance.MouseOverBackColor = Color.FromArgb(37, 115, 208);
+        copy.BackColor = Color.FromArgb(43, 62, 89);
+        copy.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 84, 121);
         layout.Controls.Add(choose, 0, 2); layout.Controls.Add(scan, 1, 2); layout.Controls.Add(copy, 2, 2);
         layout.Controls.Add(report, 0, 3); layout.SetColumnSpan(report, 3);
         Controls.Add(layout);
@@ -154,7 +161,7 @@ internal sealed class DiagnosticsSettingsPanel : UserControl
         folder.Text = path;
         scan.Enabled = !string.IsNullOrWhiteSpace(path);
         copy.Enabled = false;
-        report.Clear();
+        report.Text = "تم اختيار المجلد. اضغط فحص الملفات للبدء.";
     }
 
     // Same path wired to the Settings scan button and to the isolated UI test.
@@ -170,9 +177,18 @@ internal sealed class DiagnosticsSettingsPanel : UserControl
             var rows = await Task.Run(() => baseline.Files.Select(item => HubIntegrityDiagnostics.Scan(path, item)).ToArray());
             if (!IsDisposed && !Disposing)
             {
-                var text = new StringBuilder().AppendLine("PS5 Windows Hub | baseline " + baseline.Version)
-                    .AppendLine("READ ONLY | Not a game compatibility or repair test.").AppendLine();
-                foreach (var row in rows) text.AppendLine(row.Name + " | " + row.Status).AppendLine(row.Detail).AppendLine();
+                var text = new StringBuilder().AppendLine("PS5 Windows Hub | " + baseline.Version)
+                    .AppendLine($"الملفات المطابقة: {rows.Count(r => r.Status == "EXACT")} / {rows.Length}")
+                    .AppendLine("قراءة فقط — ليس اختبار تشغيل ألعاب أو إصلاح.").AppendLine();
+                foreach (var row in rows)
+                {
+                    var localized = row.Status switch
+                    {
+                        "EXACT" => "مطابق", "DIFFERENT" => "مختلف", "MISSING" => "مفقود",
+                        "REJECTED" => "مرفوض", _ => "غير متاح"
+                    };
+                    text.AppendLine(row.Name + " | " + row.Status + " — " + localized).AppendLine(row.Detail).AppendLine();
+                }
                 text.AppendLine(rows.All(r => r.Status == "EXACT")
                     ? "الملفات تطابق المرجع."
                     : "بعض الملفات مختلفة أو مفقودة أو غير متاحة؛ هذا لا يثبت وجود تلف.");
@@ -226,9 +242,24 @@ internal static class DiagnosticsSettingsQa
             var tab = form.Controls.Find("SettingsPage", true).OfType<TabPage>().Single();
             Require(tab.Controls.Contains(panel), "actual Settings page contains diagnostics");
             Require(tab.Text == "الإعدادات", "Arabic Settings caption");
+            var previewTabs = (TabControl)tab.Parent!;
+            Require(previewTabs.TabPages.Count == 2 && !previewTabs.TabPages.Cast<TabPage>()
+                .Any(p => p.Text.Contains("ELF", StringComparison.OrdinalIgnoreCase)), "legacy ELF tab not exposed");
+            Require(previewTabs.SelectedTab == tab, "Settings initially selected");
+            var gamesPage = previewTabs.TabPages.Cast<TabPage>().Single(p => p.Name == "PreviewGamesPage");
+            Require(gamesPage.Text.Contains("غير متاحة") && gamesPage.Controls.Find("PreviewGamesTitle", true).Length == 1
+                && gamesPage.Controls.Cast<Control>().SelectMany(c => c.Controls.Cast<Control>()).All(c => c is not Button),
+                "games placeholder clearly unavailable, no launch controls");
             Require(panel.IsReportReadOnly, "report and selected path read-only");
+            var chooseAction = panel.Controls.Find("DiagnosticChoose", true).OfType<Button>().Single();
+            var scanAction = panel.Controls.Find("DiagnosticScan", true).OfType<Button>().Single();
+            var copyAction = panel.Controls.Find("DiagnosticCopy", true).OfType<Button>().Single();
+            Require(chooseAction.Enabled && !scanAction.Enabled && !copyAction.Enabled &&
+                chooseAction.BackColor == copyAction.BackColor && scanAction.BackColor != chooseAction.BackColor,
+                "initial action status and primary/secondary hierarchy");
             ((TabControl)tab.Parent!).SelectedTab = tab;
             panel.SelectFolder(root);
+            Require(scanAction.Enabled && !copyAction.Enabled && panel.ReportText.Contains("تم اختيار المجلد"), "selection enables scan, not stale report copy");
             var task = panel.ScanSelectedAsync();
             var limit = Stopwatch.StartNew();
             while (!task.IsCompleted && limit.Elapsed < TimeSpan.FromSeconds(30))
@@ -236,7 +267,7 @@ internal static class DiagnosticsSettingsQa
             Require(task.IsCompletedSuccessfully, "actual UI scan completion");
             var rows = task.GetAwaiter().GetResult();
             Require(rows.Length == 1 && rows[0].Status == "EXACT", "actual Settings scan result");
-            Require(panel.ReportText.Contains("fixture.exe | EXACT", StringComparison.Ordinal), "report renders actual result");
+            Require(panel.ReportText.Contains("fixture.exe | EXACT", StringComparison.Ordinal) && panel.ReportText.Contains("الملفات المطابقة: 1 / 1"), "report renders actual localized summary and result");
             Require(panel.CopyEnabled, "copy enabled after successful scan");
             Require(File.ReadAllBytes(target).SequenceEqual(bytes), "fixture remains unchanged");
             Require(Path.GetFullPath(HubSettingsStore.SettingsPath).Contains("PS5WindowsHubDiagnosticsPreview", StringComparison.OrdinalIgnoreCase), "preview storage separate");
