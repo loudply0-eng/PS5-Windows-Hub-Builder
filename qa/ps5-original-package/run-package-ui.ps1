@@ -175,10 +175,59 @@ function AssertNoExperimentalNavigation($window){
   $hits=@(ByType $window ([System.Windows.Automation.ControlType]::Button)|Where-Object {!$_.Current.IsOffscreen -and $_.Current.Name -in @('AnyPS5 / ELF','أداة ELF التجريبية')})
   if($hits.Count -ne 0){throw 'EXPERIMENTAL_ELF_NAVIGATION_VISIBLE'}
 }
-function AssertReadableButton($container,[string]$name,[int]$minimumHeight=36){
-  $button=UniqueButton $container $name
+function TestReadableBounds($button,$container,[int]$minimumHeight){
   $r=$button.Current.BoundingRectangle;$outer=$container.Current.BoundingRectangle
-  if($r.IsEmpty -or $outer.IsEmpty -or $r.Height -lt $minimumHeight -or $r.Width -lt 80 -or $r.Left -lt $outer.Left -or $r.Right -gt $outer.Right -or $r.Top -lt $outer.Top -or $r.Bottom -gt $outer.Bottom){throw 'EXPECTED_READABLE_CONTROL_BOUNDS_INVALID'}
+  return (!$button.Current.IsOffscreen -and !$r.IsEmpty -and !$outer.IsEmpty -and $r.Height -ge $minimumHeight -and $r.Width -ge 80 -and $r.Left -ge $outer.Left -and $r.Right -le $outer.Right -and $r.Top -ge $outer.Top -and $r.Bottom -le $outer.Bottom)
+}
+function FindExactButtonIncludingOffscreen($element,[string]$name){
+  $hits=@(ByType $element ([System.Windows.Automation.ControlType]::Button)|Where-Object {$_.Current.Name -ceq $name -and $_.Current.ProcessId -eq $element.Current.ProcessId})
+  if($hits.Count -ne 1){throw 'EXPECTED_EXACT_SCROLL_BUTTON_NOT_UNIQUE'}
+  return $hits[0]
+}
+function AssertReadableButton($container,[string]$name,[string]$stageCode,[int]$minimumHeight=36,[switch]$AllowScroll){
+  if($stageCode -cnotmatch '^[A-Z0-9_]+$'){throw 'UI_GEOMETRY_STAGE_INVALID'}
+  if($AllowScroll){
+    $button=FindExactButtonIncludingOffscreen $container $name
+    if(!(TestReadableBounds $button $container $minimumHeight)){
+      $itemPattern=$null
+      if($button.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$itemPattern)){
+        try{$itemPattern.ScrollIntoView();Start-Sleep -Milliseconds 250}catch{Write-Host 'SETTINGS_SCROLLITEM_PATTERN_UNAVAILABLE'}
+      }
+      # WinForms AutoScroll can scroll focused child into view even without UIA ScrollItem support.
+      if($button.Current.IsEnabled){try{$button.SetFocus();Start-Sleep -Milliseconds 250}catch{Write-Host 'SETTINGS_FOCUS_AUTO_SCROLL_UNAVAILABLE'}}
+      $button=FindExactButtonIncludingOffscreen $container $name
+      # Scroll only within this exact button's own ancestor chain, never outside the isolated app.
+      if(!(TestReadableBounds $button $container $minimumHeight)){
+        $walker=[System.Windows.Automation.TreeWalker]::RawViewWalker
+        $parent=$walker.GetParent($button)
+        for($depth=0;$depth -lt 12 -and $null -ne $parent;$depth++){
+          if($parent.Current.ProcessId -ne $container.Current.ProcessId){break}
+          $scroll=$null
+          if($parent.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$scroll) -and $scroll.Current.VerticallyScrollable){
+            for($i=0;$i -lt 16 -and !(TestReadableBounds $button $container $minimumHeight);$i++){
+              $r=$button.Current.BoundingRectangle;$viewport=$parent.Current.BoundingRectangle
+              if($r.Bottom -gt $viewport.Bottom){$direction=[System.Windows.Automation.ScrollAmount]::SmallIncrement}
+              elseif($r.Top -lt $viewport.Top){$direction=[System.Windows.Automation.ScrollAmount]::SmallDecrement}
+              else{break}
+              $before=$scroll.Current.VerticalScrollPercent
+              try{$scroll.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,$direction)}catch{Write-Host 'SETTINGS_ANCESTOR_SCROLL_UNAVAILABLE';break}
+              Start-Sleep -Milliseconds 125
+              $button=FindExactButtonIncludingOffscreen $container $name
+              if($scroll.Current.VerticalScrollPercent -eq $before){break}
+            }
+            break
+          }
+          $parent=$walker.GetParent($parent)
+        }
+      }
+    }
+  }else{$button=UniqueButton $container $name}
+  $r=$button.Current.BoundingRectangle;$outer=$container.Current.BoundingRectangle
+  if(!(TestReadableBounds $button $container $minimumHeight)){
+    Write-Host ('UI_GEOMETRY_FAILURE_STAGE='+$stageCode+' BUTTON_XYWH='+([string]::Join(',',@($r.X,$r.Y,$r.Width,$r.Height)))+' CONTAINER_XYWH='+([string]::Join(',',@($outer.X,$outer.Y,$outer.Width,$outer.Height)))+' OFFSCREEN='+$button.Current.IsOffscreen)
+    throw 'EXPECTED_READABLE_CONTROL_BOUNDS_INVALID'
+  }
+  Write-Host ('UI_GEOMETRY_PASS_STAGE='+$stageCode+' BUTTON_WIDTH='+$r.Width+' BUTTON_HEIGHT='+$r.Height)
 }
 function ClickButton($button,[int]$processId){
   if(!$button.Current.IsEnabled -or $button.Current.ProcessId -ne $processId -or $button.Current.NativeWindowHandle -eq 0){throw 'UI_BUTTON_NOT_SAFE_TO_ACTIVATE'}
@@ -235,7 +284,8 @@ try{
   # The actual bundled original Program.Main runs and exposes its real original navigation.
   $window=WaitTop $id 'PS5 Windows Hub | 0.1.7' 'BUNDLED_MAIN'
   Write-Host 'ACTUAL_BUNDLED_017_EXACT_NATIVE_WINDOW_AND_PID_VERIFIED'
-  foreach($name in @('تشغيل الألعاب','مكتبة الألعاب','الرسوم والأداء','التعريب والإضافات','الإعدادات العامة')){AssertReadableButton $window $name}
+  $navNames=@('تشغيل الألعاب','مكتبة الألعاب','الرسوم والأداء','التعريب والإضافات','الإعدادات العامة')
+  for($i=0;$i -lt $navNames.Count;$i++){AssertReadableButton $window $navNames[$i] ('ORIGINAL_NAV_'+$i)}
   AssertNoExperimentalNavigation $window
   Write-Host 'ACTUAL_BUNDLED_EXPERIMENTAL_ELF_NAV_HIDDEN_OTHER_FIVE_NAV_CONTROLS_VISIBLE_READABLE_BOUNDS'
   $settings=UniqueButton $window 'الإعدادات العامة';ClickButton $settings $id;Start-Sleep -Milliseconds 350
@@ -244,16 +294,18 @@ try{
   if($language.Count -lt 1){throw 'ORIGINAL_LANGUAGE_SETTING_NOT_VISIBLE'}
   Write-Host 'ACTUAL_BUNDLED_ORIGINAL_GENERAL_SETTINGS_NAV_LANGUAGE_UPDATE_PRESENT'
   AssertNoExperimentalNavigation $window
-  AssertReadableButton $window 'فحص البرنامج وسجل اللعبة / Diagnostics'
+  AssertReadableButton $window 'فحص البرنامج وسجل اللعبة / Diagnostics' 'SETTINGS_DIAGNOSTICS' -AllowScroll
   $diagnostics=UniqueButton $window 'فحص البرنامج وسجل اللعبة / Diagnostics';ClickButton $diagnostics $id
   Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_EXACT_BUTTON_POSTED'
   $dialog=WaitTop $id 'تشخيص PS5 Windows Hub | Diagnostics' 'BUNDLED_DIAGNOSTICS_MODAL'
   Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_OWNED_MODAL_NATIVE_EXACT_PID_TITLE_VERIFIED'
   SelectTab $dialog 'سلامة الملفات / Integrity'
-  foreach($name in @('١. اختيار مجلد البرنامج','٢. فحص الملفات','٣. نسخ التقرير')){AssertReadableButton $dialog $name}
+  $integrityActions=@('١. اختيار مجلد البرنامج','٢. فحص الملفات','٣. نسخ التقرير')
+  for($i=0;$i -lt $integrityActions.Count;$i++){AssertReadableButton $dialog $integrityActions[$i] ('INTEGRITY_ACTION_'+$i)}
   Write-Host 'ACTUAL_BUNDLED_INTEGRITY_TAB_CONTROLS_VERIFIED'
   SelectTab $dialog 'تحليل سجل اللعبة / Logs'
-  foreach($name in @('١. اختيار السجل','٢. تحليل السبب المحتمل','٣. نسخ التقرير')){AssertReadableButton $dialog $name}
+  $logActions=@('١. اختيار السجل','٢. تحليل السبب المحتمل','٣. نسخ التقرير')
+  for($i=0;$i -lt $logActions.Count;$i++){AssertReadableButton $dialog $logActions[$i] ('LOG_ACTION_'+$i)}
   Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_BOTH_TABS_COPY_CONTROLS_AND_READABLE_BOUNDS_VERIFIED'
   $choose=UniqueButton $dialog '١. اختيار السجل'
   # Attempt actual native picker on synthetic log only. If native UI automation is unavailable,
