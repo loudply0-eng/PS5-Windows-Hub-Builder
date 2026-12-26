@@ -484,6 +484,29 @@ internal static class DiagnosticsSettingsQa
                 }
                 Console.WriteLine("ORIGINAL016_OBSERVED_SHAPE_FIELDS=18_UNKNOWN_COLLECTION_ELEMENTS_NOT_MAPPED");
                 Console.WriteLine("OPAQUE_SYNTHETIC_SHADOW_NO_ORIGINAL_DATA_WRITE_NO_UPGRADE");
+                assertions+=OracleOriginalOfflineVerifierQa.RunSynthetic();
+                fullForm.SelectPreviewView("Update");
+                var originalMetaUi=updatePage.ObserveOriginalMetadataForQa(OracleOriginalOfflineVerifierQa.OriginalManifest,
+                    OracleOriginalOfflineVerifierQa.OriginalSignature);
+                Require(originalMetaUi.ManifestAuthenticated && !originalMetaUi.PackageVerified && !originalMetaUi.InstallAllowed &&
+                    !updatePage.OriginalGuestCheckEnabled && updatePage.ReportText.Contains("الحزمة لم تُفحص"),
+                    "actual update page distinguishes original metadata verified from package unchecked and guest scope disabled in CI");
+                foreach(var size in new[]{fullForm.MinimumSize,new Size(1060,760),new Size(1440,900)})
+                {
+                    fullForm.Size=size;
+                    void NativeUpdateLayout(Control c){_=c.Handle;c.PerformLayout();foreach(Control ch in c.Controls)NativeUpdateLayout(ch);}
+                    NativeUpdateLayout(fullForm);NativeUpdateLayout(fullForm);
+                    var box=updatePage.Controls.Find("QaUpdateReport",true).OfType<TextBox>().Single();
+                    var sub=updatePage.Controls.Find("QaUpdateSubtitle",true).OfType<Label>().Single();
+                    var buttons=new[]{"QaUpdateCheck","CheckOriginalOfflineUpdate"}.Select(n=>updatePage.Controls.Find(n,true).OfType<Button>().Single()).ToArray();
+                    var needed=TextRenderer.MeasureText(sub.Text,sub.Font,new Size(Math.Max(1,sub.ClientSize.Width),int.MaxValue),
+                        TextFormatFlags.WordBreak|TextFormatFlags.RightToLeft|TextFormatFlags.NoPrefix);
+                    Require(box.Height>=90 && buttons.All(b=>b.Height>=40) && needed.Height<=sub.ClientSize.Height,
+                        "actual offline update page fits "+size);
+                    Console.WriteLine("ORIGINAL_UPDATE_COMPATIBILITY_LAYOUT="+size+" REPORT="+box.Height+" BUTTONS="+string.Join(",",buttons.Select(b=>b.Height)));
+                }
+                Console.WriteLine("ORIGINAL_ORACLE_METADATA_VERIFIED_GUEST_FULL_PACKAGE_NOT_TESTED_IN_CI");
+
             }
             finally
             {
