@@ -174,12 +174,21 @@ internal sealed class SandboxGamesPage : UserControl
     private readonly PreviewReadableButton launch = new() { Name = "EngineLaunch", Text = "تشغيل Kyty" };
     private readonly PreviewReadableButton stop = new() { Name = "EngineStop", Text = "إيقاف المحرك" };
     private Process? process;
+    private readonly GuestLibraryWorkingStore? workingStore;
+    private bool storageBlocked;
     private bool ready;
     private bool busy;
 
-    internal SandboxGamesPage(SandboxRuntimeConfig? config)
+    internal SandboxGamesPage(SandboxRuntimeConfig? config, GuestLibraryWorkingStore? syntheticTestStore = null)
     {
         this.config = config;
+        workingStore=syntheticTestStore;
+        if(config?.StateShadowPin is not null && workingStore is null)
+        {
+            try { workingStore=GuestLibraryWorkingStore.OpenGuest(config); }
+            catch { storageBlocked=true; }
+        }
+        if(workingStore is not null)foreach(var entry in workingStore.Entries)library.Items.Add(entry);
         Name = "SandboxGamesPage";
         BackColor = PreviewTheme.Surface; RightToLeft = RightToLeft.Yes;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 6, Padding = new Padding(18,12,18,16), BackColor = PreviewTheme.Surface };
@@ -193,23 +202,25 @@ internal sealed class SandboxGamesPage : UserControl
         void Wide(Control c, int row) { layout.Controls.Add(c,0,row);layout.SetColumnSpan(c,3); }
         Wide(new Label { Name = "SandboxLibraryTitle", Text = "مكتبة الألعاب", Dock = DockStyle.Fill, ForeColor = PreviewTheme.Text,
             Font = new Font("Segoe UI",18F,FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight },0);
-        Wide(new Label { Name = "SandboxLibrarySubtitle", Text = "Kyty فقط عند تحقق نسخة المحرك. AnyPS5 غير متاح لعدم إثبات مسار تشغيله. لا إثبات لتوافق الألعاب.",
+        Wide(new Label { Name = "SandboxLibrarySubtitle", Text = "حفظ القائمة في نسخة Sandbox فقط عند تفعيلها. Kyty مشروط بفحص المحرك؛ AnyPS5 غير متاح. ملف الاختبار PKG مرجع فقط.",
             Dock = DockStyle.Fill, ForeColor = PreviewTheme.Muted, Font = new Font("Segoe UI",11F), TextAlign = ContentAlignment.MiddleRight },1);
         Style(add); Style(remove); Style(check); Style(launch,true); Style(stop);
         layout.Controls.Add(add,0,2); layout.Controls.Add(remove,1,2); layout.Controls.Add(check,2,2);
         Wide(library,3);
         layout.Controls.Add(launch,0,4); layout.Controls.Add(stop,1,4);
         Wide(status,5); Controls.Add(layout);
-        status.Text = config is null ? "لم يتم تفعيل مدخلات Sandbox الموثوقة؛ التشغيل معطّل." : "افحص نسخة المحرك المحلية للتحقق من جميع الملفات.";
+        status.Text = storageBlocked ? "تعذّر فتح نسخة المكتبة المعزولة؛ لم تُعدّل البيانات." :
+            workingStore is not null ? "تم تحميل القائمة من نسخة اختبار منفصلة؛ لا تعديل على المصدر." :
+            config is null ? "لم يتم تفعيل مدخلات Sandbox الموثوقة؛ التشغيل معطّل." : "افحص نسخة المحرك المحلية للتحقق من جميع الملفات.";
         add.Click += (_,_) =>
         {
             if (config is null) return;
-            using var dialog = new OpenFileDialog { Filter = "Kyty game input (*.elf;*.zar;eboot.bin)|*.elf;*.zar;eboot.bin", CheckFileExists = true, Multiselect = false,
+            using var dialog = new OpenFileDialog { Filter = workingStore is null ? "Kyty game input (*.elf;*.zar;eboot.bin)|*.elf;*.zar;eboot.bin" : "Sandbox references (*.pkg;*.elf;*.zar;eboot.bin)|*.pkg;*.elf;*.zar;eboot.bin", CheckFileExists = true, Multiselect = false,
                 InitialDirectory = config.GameRoot, Title = "اختيار ملف لعبة من مدخلات الاختبار" };
             if (dialog.ShowDialog(this) == DialogResult.OK)
                 try { Import(dialog.FileName); } catch (Exception ex) { status.Text = "رفضت إضافة اللعبة: " + ex.Message; }
         };
-        remove.Click += (_,_) => RemoveSelected();
+        remove.Click += (_,_) => { try { RemoveSelected(); } catch { status.Text="تعذّر حفظ حذف المرجع؛ القائمة لم تتغير."; } };
         check.Click += async (_,_) => await CheckEngineAsync();
         launch.Click += async (_,_) => await LaunchSelectedAsync();
         stop.Click += (_,_) => { try { process?.CloseMainWindow(); } catch { } };
@@ -229,17 +240,31 @@ internal sealed class SandboxGamesPage : UserControl
 
     internal int LibraryCount => library.Items.Count;
     internal bool LaunchEnabled => launch.Enabled;
+    internal void SelectReferenceForQa(int index)=>library.SelectedIndex=index;
     internal void Import(string path)
     {
         if (config is null) throw new InvalidOperationException("Sandbox inputs unavailable.");
-        var item = SandboxRuntimeGuard.ValidateGame(config, path);
-        if (!library.Items.Cast<string>().Contains(item, StringComparer.OrdinalIgnoreCase)) library.Items.Add(item);
+        if(storageBlocked)throw new InvalidOperationException("Synthetic storage verification failed.");
+        var item = workingStore is null ? SandboxRuntimeGuard.ValidateGame(config,path) : GuestLibraryWorkingStore.ValidateReference(config,path);
+        if (!library.Items.Cast<string>().Contains(item, StringComparer.OrdinalIgnoreCase))
+        {
+            workingStore?.Save(library.Items.Cast<string>().Append(item));
+            library.Items.Add(item);
+            if(workingStore is not null) status.Text="تم حفظ المرجع في نسخة الاختبار فقط.";
+        }
         library.SelectedItem = item;
         RefreshActions();
     }
     internal void RemoveSelected()
     {
-        if (library.SelectedIndex >= 0) library.Items.RemoveAt(library.SelectedIndex);
+        if(storageBlocked)throw new InvalidOperationException("Synthetic storage verification failed.");
+        if(library.SelectedIndex>=0)
+        {
+            var index=library.SelectedIndex;
+            workingStore?.Save(library.Items.Cast<string>().Where((_,i)=>i!=index));
+            library.Items.RemoveAt(index);
+            if(workingStore is not null)status.Text="تم حذف المرجع من نسخة الاختبار؛ الملف محفوظ.";
+        }
         RefreshActions();
     }
     internal async Task<bool> CheckEngineAsync()
@@ -257,7 +282,8 @@ internal sealed class SandboxGamesPage : UserControl
     }
     private async Task LaunchSelectedAsync()
     {
-        if (!ready || busy || config is null || library.SelectedItem is not string game) return;
+        if (!ready || busy || config is null || library.SelectedItem is not string game ||
+            Path.GetExtension(game).Equals(".pkg",StringComparison.OrdinalIgnoreCase)) return;
         busy = true; RefreshActions();
         try
         {
@@ -274,10 +300,11 @@ internal sealed class SandboxGamesPage : UserControl
     }
     private void RefreshActions()
     {
-        add.Enabled = config is not null && !busy && process is null;
-        remove.Enabled = !busy && process is null && library.SelectedIndex >= 0;
+        add.Enabled = config is not null && !storageBlocked && !busy && process is null;
+        remove.Enabled = !storageBlocked && !busy && process is null && library.SelectedIndex >= 0;
         check.Enabled = config is not null && !busy && process is null;
-        launch.Enabled = ready && !busy && process is null && library.SelectedIndex >= 0;
+        launch.Enabled = ready && !busy && process is null && library.SelectedItem is string selected &&
+            !Path.GetExtension(selected).Equals(".pkg",StringComparison.OrdinalIgnoreCase);
         stop.Enabled = process is not null && !busy;
     }
 }
