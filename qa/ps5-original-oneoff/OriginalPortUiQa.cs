@@ -55,6 +55,7 @@ internal static class OriginalPortUiQa
             Require(Walk(form).Any(c=>c.Text=="لغة واجهة المحاكي"),"ORIGINAL_LANGUAGE_SETTING_PRESENT");
             bool diagnostics=Walk(form).Any(c=>c.Name=="OriginalHubDiagnostics");
             Require(diagnostics==(mode=="candidate"),"DIAGNOSTICS_BUTTON_EXPECTATION");
+            bool clipboardTested=false;string clipboardReason="NOT_CANDIDATE";
             if(mode=="candidate")
             {
                 code="DIAGNOSTICS_BUTTON_CLICK";
@@ -75,6 +76,16 @@ internal static class OriginalPortUiQa
                     {
                         var tabs=(TabControl)Named(dialog,"OriginalDiagnosticsTabs");
                         Require(tabs.TabPages.Count==2,"ACTUAL_DIAGNOSTICS_TWO_TABS");
+                        Require(dialog.BackColor==Color.FromArgb(12,19,31)&&tabs.TabPages.Cast<TabPage>().All(t=>t.BackColor==Color.FromArgb(22,33,50)),"DIAGNOSTICS_THEME"); 
+                        // Hosted runner clipboard only. Do not read pre-existing clipboard content.
+                        bool clipReady=false;
+                        try{
+                            if(!Clipboard.ContainsText()&&!Clipboard.ContainsImage()&&!Clipboard.ContainsFileDropList()){
+                                Clipboard.SetText("synthetic QA clipboard marker");
+                                clipReady=Clipboard.GetText(TextDataFormat.UnicodeText)=="synthetic QA clipboard marker";
+                                clipboardReason=clipReady?"READY":"HOSTED_CLIPBOARD_UNAVAILABLE";
+                            }else clipboardReason="HOSTED_CLIPBOARD_NOT_EMPTY";
+                        }catch(System.Runtime.InteropServices.ExternalException){clipboardReason="HOSTED_CLIPBOARD_UNAVAILABLE";}
                         var integrity=Named(dialog,"DiagnosticsSettingsPanel");
                         var logs=Named(dialog,"GameLogSettingsPanel");
                         tabs.SelectedIndex=0;
@@ -86,6 +97,11 @@ internal static class OriginalPortUiQa
                         Call(integrity,"SelectFolder",fixture);
                         var scan=(Task)Call(integrity,"ScanSelectedAsync");await scan;
                         Require(Text(integrity,"DiagnosticReport").Contains("DIFFERENT")&&((TextBox)Named(integrity,"DiagnosticReport")).ReadOnly,"ACTUAL_INTEGRITY_REPORT");
+                        if(clipReady){
+                            ((Button)Named(integrity,"DiagnosticCopy")).PerformClick();
+                            Require(Clipboard.GetText(TextDataFormat.UnicodeText)==Text(integrity,"DiagnosticReport"),"ACTUAL_INTEGRITY_COPY_EXACT");
+                            Clipboard.SetText("synthetic QA clipboard marker");
+                        }
                         tabs.SelectedIndex=1;Pump();
                         foreach(var size in new[]{dialog.MinimumSize,new Size(960,720),new Size(1280,850)})
                         {
@@ -95,6 +111,11 @@ internal static class OriginalPortUiQa
                         Call(logs,"SelectLog",log);
                         var analysis=(Task)Call(logs,"AnalyzeSelectedAsync");await analysis;
                         Require(Text(logs,"GameLogReport").Contains("VK_ERROR_DEVICE_LOST")&&((TextBox)Named(logs,"GameLogReport")).ReadOnly,"ACTUAL_LOG_FIRST_ACTIONABLE_REPORT");
+                        if(clipReady){
+                            ((Button)Named(logs,"GameLogCopy")).PerformClick();
+                            Require(Clipboard.GetText(TextDataFormat.UnicodeText)==Text(logs,"GameLogReport"),"ACTUAL_LOG_COPY_EXACT");
+                            Clipboard.Clear();clipboardTested=true;clipboardReason="TWO_SYNTHETIC_REPORTS_EXACT";
+                        }
                         Require(pins.SequenceEqual(new[]{Sha(x),Sha(y),Sha(log)}),"SYNTHETIC_FILES_UNCHANGED");
                         modalOk=true;
                     }
@@ -109,7 +130,7 @@ internal static class OriginalPortUiQa
             form.Close();Pump();Require(form.IsDisposed||!form.Visible,"NORMAL_CLOSE_FAILED");
             File.WriteAllText(result,JsonSerializer.Serialize(new{mode,actual_mainform=true,actual_general_settings_button=true,
                 existing_library_graphics_addons_navigation=true,existing_language_and_update_controls=true,
-                diagnostic_button=diagnostics,diagnostic_dialog_fixture_tests=mode=="candidate",normal_close=true,
+                diagnostic_button=diagnostics,diagnostic_dialog_fixture_tests=mode=="candidate",clipboard_tested=clipboardTested,clipboard_reason=clipboardReason,normal_close=true,
                 game_launch=false,updater_launch=false,source_or_values_emitted=false}),new UTF8Encoding(false));
             return 0;
         }
