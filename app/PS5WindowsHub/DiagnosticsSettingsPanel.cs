@@ -506,6 +506,62 @@ internal static class DiagnosticsSettingsQa
                     Console.WriteLine("ORIGINAL_UPDATE_COMPATIBILITY_LAYOUT="+size+" REPORT="+box.Height+" BUTTONS="+string.Join(",",buttons.Select(b=>b.Height)));
                 }
                 Console.WriteLine("ORIGINAL_ORACLE_METADATA_VERIFIED_GUEST_FULL_PACKAGE_NOT_TESTED_IN_CI");
+                // Real page persistence with only an inert text reference and an independent synthetic state.
+                var stateFolder=Path.Combine(root,"library-state");
+                Directory.CreateDirectory(stateFolder);
+                var bPath=Path.Combine(stateFolder,"baseline-hub-state.json");
+                var sPath=Path.Combine(stateFolder,"shadow-hub-state.json");
+                var wPath=Path.Combine(stateFolder,"library-working-hub-state.json");
+                var inertPath=Path.Combine(gamesRoot,"qa-reference.pkg");
+                var baselineText=System.Text.Json.JsonSerializer.Serialize(observedTypesFixture);
+                // Inject an unknown nested field into invented fixture only; preserve its raw bytes.
+                baselineText=baselineText[..^1]+", \"UnknownFuture\": { \"Opaque\": [1, true, \"untouched\"] }}";
+                var baselineBytes=Encoding.UTF8.GetBytes(baselineText);
+                var bPin=Convert.ToHexString(SHA256.HashData(baselineBytes)).ToLowerInvariant();
+                File.WriteAllBytes(bPath,baselineBytes); File.WriteAllBytes(sPath,baselineBytes);
+                File.WriteAllText(inertPath,GuestLibraryWorkingStore.FixtureMarker,new UTF8Encoding(false));
+                GuestLibraryWorkingStore OpenLibrary()=>new(stateFolder,bPin,p=>GuestLibraryWorkingStore.ValidateReference(cfg,p));
+                try
+                {
+                    Require(!File.Exists(wPath)&&OpenLibrary().Entries.Count==0,"library open does not write original or working state");
+                    using(var page=new SandboxGamesPage(cfg,OpenLibrary()))
+                    {
+                        page.Import(inertPath);
+                        Require(page.LibraryCount==1&&File.Exists(wPath),"actual page persists inert reference");
+                        page.Import(inertPath);
+                        Require(page.LibraryCount==1,"actual page duplicate reference stays one");
+                        var t=page.CheckEngineAsync();
+                        limit.Restart();
+                        while(!t.IsCompleted&&limit.Elapsed<TimeSpan.FromSeconds(30)){Application.DoEvents();Thread.Sleep(10);}
+                        Require(t.IsCompletedSuccessfully&&t.Result&&!page.LaunchEnabled,"inert PKG reference cannot launch even with verified engine");
+                    }
+                    var exactExpected=baselineText.Replace("\"LibraryGames\":[]","\"LibraryGames\":"+System.Text.Json.JsonSerializer.Serialize(new[]{inertPath}));
+                    Require(File.ReadAllText(wPath)==exactExpected,"only library array token changed; opaque bytes exact");
+                    Require(File.ReadAllBytes(bPath).SequenceEqual(baselineBytes)&&File.ReadAllBytes(sPath).SequenceEqual(baselineBytes),"baseline and shadow byte-exact");
+                    using(var reopened=new SandboxGamesPage(cfg,OpenLibrary()))
+                    {
+                        Require(reopened.LibraryCount==1&&!reopened.LaunchEnabled,"actual reopened page restores one reference safely");
+                        reopened.SelectReferenceForQa(0);reopened.RemoveSelected();
+                        Require(reopened.LibraryCount==0&&File.Exists(inertPath),"remove after reopen persists only reference removal");
+                    }
+                    Require(OpenLibrary().Entries.Count==0&&File.ReadAllText(wPath)==baselineText,"second restart empty; all state bytes restored");
+                    File.WriteAllText(wPath,baselineText.Replace("\"untouched\"","\"modified\""));
+                    Require(Denied(()=>OpenLibrary()),"outside-array mutation rejected");
+                    File.Delete(wPath);
+                    File.WriteAllText(inertPath,"not the inert marker");
+                    Require(Denied(()=>GuestLibraryWorkingStore.ValidateReference(cfg,inertPath)),"non-fixture PKG rejected");
+                    File.WriteAllText(inertPath,GuestLibraryWorkingStore.FixtureMarker,new UTF8Encoding(false));
+                    var saved=OpenLibrary();File.AppendAllText(sPath," ");
+                    Require(Denied(()=>saved.Save(new[]{inertPath}))&&!File.Exists(wPath),"changed shadow prevents writes");
+                    File.WriteAllBytes(sPath,baselineBytes);
+                    Console.WriteLine("LIBRARY_WORKING_COPY_UI_ADD_REOPEN_REMOVE_REOPEN_OPAQUE_BYTES_NO_GAME_NO_MIGRATION");
+                }
+                finally
+                {
+                    foreach(var f in new[]{bPath,sPath,wPath,inertPath})if(File.Exists(f))File.Delete(f);
+                    if(!Directory.EnumerateFileSystemEntries(stateFolder).Any())Directory.Delete(stateFolder);
+                }
+
 
             }
             finally
