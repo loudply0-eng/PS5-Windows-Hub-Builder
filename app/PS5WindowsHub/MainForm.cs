@@ -70,17 +70,17 @@ internal sealed class MainForm : Form
             BackColor = Color.FromArgb(39, 51, 70), ForeColor = Color.FromArgb(230, 240, 252),
             Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight,
             Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 0, 4),
-            Text = "التحديث الرسمي معطّل هنا — هذه النسخة للاختبار المعزول فقط" };
+            Text = "حالة التحديث: معطّل في بيئة الاختبار — لا تغييرات على الإصدار الرسمي" };
         root.Controls.Add(updateNotice, 0, 1);
 
         var tabs = new TabControl { Name = "PreviewTabs", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F),
             RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, SizeMode = TabSizeMode.Fixed,
             ItemSize = new Size(210, 36), Padding = new Point(12, 6), Margin = new Padding(0) };
-        tabs.TabPages.Add(BuildKytyTab());
-        tabs.TabPages.Add(BuildRelinkerTab());
+        // Diagnostic-only preview: no legacy ELF tool and no engine launch controls.
+        tabs.TabPages.Add(BuildUnavailableGamesTab());
         tabs.TabPages.Add(BuildSettingsTab(diagnosticsPanel ?? new DiagnosticsSettingsPanel()));
         root.Controls.Add(tabs, 0, 2);
-        tabs.SelectedIndex = 2;
+        tabs.SelectedIndex = 1;
 
         status.Dock = DockStyle.Fill;
         status.TextAlign = ContentAlignment.MiddleRight;
@@ -125,7 +125,7 @@ internal sealed class MainForm : Form
         if (!string.Equals(savedEngineDirectory, kytyDirectory.Text, StringComparison.OrdinalIgnoreCase)) SaveSettings();
         foreach (var control in new Control[] { launchGame, stopGame, openKyty, convert, browseInput, browseOutput, browseKyty, browseGameFolder, browseGameFile }) control.Enabled = false;
         input.ReadOnly = output.ReadOnly = kytyDirectory.ReadOnly = gameInput.ReadOnly = true;
-        SetStatus("جاهز لتجربة التشخيص من الإعدادات فقط.");
+        SetStatus("جاهز للفحص | لا تعديل للملفات الأصلية.");
 
         Shown += async (_, _) =>
         {
@@ -148,6 +148,26 @@ internal sealed class MainForm : Form
     }
 
     internal bool DiagnosticPreviewSafe => !EnableSecureUpdates && !update.Enabled && !launchGame.Enabled && !convert.Enabled && !openKyty.Enabled && input.ReadOnly && output.ReadOnly && kytyDirectory.ReadOnly && gameInput.ReadOnly;
+
+    private TabPage BuildUnavailableGamesTab()
+    {
+        var page = new TabPage("الألعاب · غير متاحة") { Name = "PreviewGamesPage", BackColor = BackColor,
+            ForeColor = ForeColor, Padding = new Padding(18) };
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            Padding = new Padding(16), BackColor = BackColor };
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        body.Controls.Add(new Label { Name = "PreviewGamesTitle", Text = "تشغيل الألعاب غير متاح في نسخة الاختبار",
+            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16F, FontStyle.Bold), ForeColor = Color.White,
+            TextAlign = ContentAlignment.MiddleRight }, 0, 0);
+        body.Controls.Add(new Label { Name = "PreviewGamesExplanation", Text =
+            "هذه النسخة مخصصة لفحص سلامة ملفات البرنامج فقط. لا تتضمن محركات أو أدوات تشغيل أو تحويل.\n\n"
+            + "انتقل إلى الإعدادات لتجربة فحص الملفات دون تغيير النسخة الأصلية.",
+            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 12F), ForeColor = Color.FromArgb(207, 220, 237),
+            TextAlign = ContentAlignment.TopRight }, 0, 1);
+        page.Controls.Add(body);
+        return page;
+    }
 
     private TabPage BuildSettingsTab(DiagnosticsSettingsPanel panel)
     {
