@@ -62,6 +62,25 @@ public static class Ps5PackageIsolation {
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process,out uint exitCode);
   [DllImport("user32.dll",SetLastError=true)] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
   [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
+  private delegate bool EnumWindowsProc(IntPtr hwnd,IntPtr state);
+  [DllImport("user32.dll",SetLastError=true)] static extern bool EnumWindows(EnumWindowsProc callback,IntPtr state);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern int GetWindowTextLength(IntPtr hwnd);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern int GetWindowText(IntPtr hwnd,StringBuilder text,int count);
+  public static IntPtr FindExactVisibleWindow(int pid,string expectedTitle) {
+    var hits=new System.Collections.Generic.List<IntPtr>();
+    bool completed=EnumWindows((hwnd,state)=>{
+      if(GetWindowThreadProcessId(hwnd,out uint actual)==0||actual!=(uint)pid||!IsWindowVisible(hwnd))return true;
+      int length=GetWindowTextLength(hwnd);
+      if(length<1||length>1024)return true;
+      var text=new StringBuilder(length+1);
+      if(GetWindowText(hwnd,text,text.Capacity)>0&&String.Equals(text.ToString(),expectedTitle,StringComparison.Ordinal))hits.Add(hwnd);
+      return true;
+    },IntPtr.Zero);
+    if(!completed)throw new Win32Exception();
+    if(hits.Count>1)throw new InvalidOperationException("Multiple exact visible windows in isolated QA process");
+    return hits.Count==1?hits[0]:IntPtr.Zero;
+  }
   public static void ClickExactButton(IntPtr hwnd,int pid) {
     if(hwnd==IntPtr.Zero||GetWindowThreadProcessId(hwnd,out uint actual)==0||actual!=(uint)pid)throw new InvalidOperationException("UI control PID mismatch");
     if(!PostMessage(hwnd,0xF5,IntPtr.Zero,IntPtr.Zero))throw new Win32Exception();
@@ -135,14 +154,17 @@ function ByType($element,$controlType){
   @($element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition))
 }
 function TopWindow([int]$processId,[string]$exactName){
-  $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$processId)
-  $hits=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)|Where-Object {$_.Current.Name -ceq $exactName})
-  if($hits.Count -eq 1){return $hits[0]}
-  return $null
+  # Native EnumWindows includes visible owned modal windows that root UIA child enumeration can omit.
+  $hwnd=[Ps5PackageIsolation]::FindExactVisibleWindow($processId,$exactName)
+  if($hwnd -eq [IntPtr]::Zero){return $null}
+  $element=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  if($null -eq $element -or $element.Current.ProcessId -ne $processId -or [IntPtr]$element.Current.NativeWindowHandle -ne $hwnd){throw 'EXACT_UI_WINDOW_HANDLE_PID_MISMATCH'}
+  return $element
 }
-function WaitTop([int]$processId,[string]$exactName){
-  for($i=0;$i -lt 40;$i++){$w=TopWindow $processId $exactName;if($null -ne $w){return $w};Start-Sleep -Milliseconds 250}
-  throw 'EXPECTED_UI_WINDOW_NOT_FOUND'
+function WaitTop([int]$processId,[string]$exactName,[string]$stageCode){
+  if($stageCode -cnotmatch '^[A-Z_]+$'){throw 'UI_STAGE_IDENTIFIER_INVALID'}
+  for($i=0;$i -lt 60;$i++){$w=TopWindow $processId $exactName;if($null -ne $w){return $w};Start-Sleep -Milliseconds 250}
+  throw ($stageCode+'_EXPECTED_UI_WINDOW_NOT_FOUND')
 }
 function UniqueButton($element,[string]$name){
   $hits=@(ByType $element ([System.Windows.Automation.ControlType]::Button)|Where-Object {$_.Current.Name -ceq $name -and !$_.Current.IsOffscreen})
@@ -151,6 +173,7 @@ function UniqueButton($element,[string]$name){
 }
 function ClickButton($button,[int]$processId){
   if(!$button.Current.IsEnabled -or $button.Current.ProcessId -ne $processId -or $button.Current.NativeWindowHandle -eq 0){throw 'UI_BUTTON_NOT_SAFE_TO_ACTIVATE'}
+  $button.SetFocus()
   [Ps5PackageIsolation]::ClickExactButton([IntPtr]$button.Current.NativeWindowHandle,$processId)
 }
 function SelectTab($dialog,[string]$label){
@@ -201,29 +224,28 @@ try{
   $child=[Ps5PackageIsolation]::StartSingleProcess($exe,$app,'')
   $id=$child.Pid
   # The actual bundled original Program.Main runs and exposes its real original navigation.
-  $window=$null
-  for($i=0;$i -lt 40;$i++){
-    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$id)
-    $hits=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)|Where-Object {$_.Current.Name -match '^PS5 Windows Hub\s*\|\s*0\.1\.7$'})
-    if($hits.Count -eq 1){$window=$hits[0];break};Start-Sleep -Milliseconds 250
-  }
-  if($null -eq $window){throw 'ACTUAL_BUNDLED_017_WINDOW_NOT_FOUND'}
+  $window=WaitTop $id 'PS5 Windows Hub | 0.1.7' 'BUNDLED_MAIN'
+  Write-Host 'ACTUAL_BUNDLED_017_EXACT_NATIVE_WINDOW_AND_PID_VERIFIED'
   foreach($name in @('مكتبة الألعاب','الرسوم والأداء','التعريب والإضافات','الإعدادات العامة')){[void](UniqueButton $window $name)}
   $settings=UniqueButton $window 'الإعدادات العامة';ClickButton $settings $id;Start-Sleep -Milliseconds 350
   [void](UniqueButton $window 'تحقق من التحديثات')
   $language=@(ByType $window ([System.Windows.Automation.ControlType]::Text)|Where-Object {$_.Current.Name -ceq 'لغة واجهة المحاكي' -and !$_.Current.IsOffscreen})
   if($language.Count -lt 1){throw 'ORIGINAL_LANGUAGE_SETTING_NOT_VISIBLE'}
+  Write-Host 'ACTUAL_BUNDLED_ORIGINAL_GENERAL_SETTINGS_NAV_LANGUAGE_UPDATE_PRESENT'
   $diagnostics=UniqueButton $window 'فحص البرنامج وسجل اللعبة / Diagnostics';ClickButton $diagnostics $id
-  $dialog=WaitTop $id 'تشخيص PS5 Windows Hub | Diagnostics'
+  Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_EXACT_BUTTON_POSTED'
+  $dialog=WaitTop $id 'تشخيص PS5 Windows Hub | Diagnostics' 'BUNDLED_DIAGNOSTICS_MODAL'
+  Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_OWNED_MODAL_NATIVE_EXACT_PID_TITLE_VERIFIED'
   SelectTab $dialog 'سلامة الملفات / Integrity'
   foreach($name in @('١. اختيار مجلد البرنامج','٢. فحص الملفات','٣. نسخ التقرير')){[void](UniqueButton $dialog $name)}
+  Write-Host 'ACTUAL_BUNDLED_INTEGRITY_TAB_CONTROLS_VERIFIED'
   SelectTab $dialog 'تحليل سجل اللعبة / Logs'
   $choose=UniqueButton $dialog '١. اختيار السجل';[void](UniqueButton $dialog '٢. تحليل السبب المحتمل')
   # Attempt actual native picker on synthetic log only. If native UI automation is unavailable,
   # preserve explicit unverified result rather than guessing or opening arbitrary files.
   $logProof=$false;$picker=$null
   ClickButton $choose $id
-  try{$picker=WaitTop $id 'اختيار سجل محرك اللعبة'}catch{Write-Host 'BUNDLED_LOG_PICKER_NOT_OBSERVED'}
+  try{$picker=WaitTop $id 'اختيار سجل محرك اللعبة' 'BUNDLED_LOG_PICKER'}catch{Write-Host 'BUNDLED_LOG_PICKER_NOT_OBSERVED'}
   if($null -ne $picker){
     $edits=@(ByType $picker ([System.Windows.Automation.ControlType]::Edit)|Where-Object {$_.Current.AutomationId -ceq '1148'})
     $opens=@(ByType $picker ([System.Windows.Automation.ControlType]::Button)|Where-Object {$_.Current.AutomationId -ceq '1'})
