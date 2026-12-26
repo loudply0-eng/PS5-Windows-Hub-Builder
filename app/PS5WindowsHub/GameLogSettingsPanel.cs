@@ -131,33 +131,11 @@ internal sealed class GameLogSettingsPanel : UserControl
     {
         Name = "GameLogSettingsPanel";
         RightToLeft = RightToLeft.Yes;
-        BackColor = Color.FromArgb(22, 30, 43);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4,
-            Padding = new Padding(8), BackColor = BackColor };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var title = new Label { Name = "GameLogTitle", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F, FontStyle.Bold),
-            ForeColor = Color.White, TextAlign = ContentAlignment.MiddleRight,
-            Text = "تحليل سجل اللعبة — قراءة محلية فقط\nاختر ملف TXT أو LOG حتى 512 كيلوبايت. يحدد أول خطأ محتمل، ولا يثبت سبب العطل النهائي." };
-        layout.Controls.Add(title, 0, 0); layout.SetColumnSpan(title, 3);
-        layout.Controls.Add(pathBox, 0, 1); layout.SetColumnSpan(pathBox, 3);
-        foreach (var b in new Button[] { choose, analyze, copy })
-        {
-            b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 1;
-            b.FlatAppearance.BorderColor = Color.FromArgb(105, 154, 207);
-            b.BackColor = Color.FromArgb(43, 62, 89); b.ForeColor = Color.White;
-            b.Font = new Font("Segoe UI", 11F, FontStyle.Bold); b.RightToLeft = RightToLeft.Yes;
-            b.TextAlign = ContentAlignment.MiddleCenter; b.MinimumSize = new Size(0, 38);
-            b.Margin = new Padding(4); b.Cursor = Cursors.Hand; b.UseVisualStyleBackColor = false;
-        }
-        analyze.BackColor = Color.FromArgb(26, 92, 175);
-        layout.Controls.Add(choose, 0, 2); layout.Controls.Add(analyze, 1, 2); layout.Controls.Add(copy, 2, 2);
-        layout.Controls.Add(report, 0, 3); layout.SetColumnSpan(report, 3); Controls.Add(layout);
+        BackColor = PreviewTheme.Surface;
+        var card = PreviewTheme.DiagnosticCard("GameLogTitle", "تحليل سجل اللعبة", "GameLogSubtitle",
+            "اختر ملف TXT أو LOG حتى 512 كيلوبايت. يحدد أول خطأ محتمل، ولا يثبت سبب العطل النهائي.",
+            "ملف السجل المحلي", "التقرير التشخيصي", pathBox, report, choose, analyze, copy);
+        Controls.Add(card);
         report.Text = "اختر سجلاً من جهازك. لا يجري رفعه أو تعديل ملفات اللعبة. قد تحتوي الأسطر المنسوخة على معلومات خاصة؛ راجعها قبل مشاركتها.";
         choose.Click += (_, _) =>
         {
