@@ -1,0 +1,196 @@
+name: PS5 actual original 0.1.7 one-time encrypted Oracle QA retention
+on:
+  workflow_dispatch:
+    inputs:
+      expected_public_commit:
+        description: Exact reviewed public main commit SHA after merge
+        type: string
+        required: true
+      confirm_oneoff:
+        description: Enter PS5-ORIGINAL-017-ORACLE-QA-RETENTION
+        type: string
+        required: true
+      expiry_epoch:
+        description: Exact one-use ingress expiry (Unix epoch)
+        type: string
+        required: true
+      key_fingerprint:
+        description: Ephemeral one-use SSH public-key fingerprint
+        type: string
+        required: true
+      cert_sha256:
+        description: Public QA recipient certificate DER SHA256
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ps5-original-source-oneoff-20261226
+  cancel-in-progress: false
+jobs:
+  package_historical_port:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.triggering_actor == 'loudply0-eng' && github.run_attempt == 1 && inputs.confirm_oneoff == 'PS5-ORIGINAL-017-ORACLE-QA-RETENTION' && inputs.expected_public_commit == github.sha
+    runs-on: windows-latest
+    environment: ps5-private-source-build
+    timeout-minutes: 30
+    steps:
+      - name: Gate immutable public dispatch
+        shell: pwsh
+        env:
+          EXPECTED_PUBLIC_COMMIT: ${{ inputs.expected_public_commit }}
+          EXPIRY_EPOCH: ${{ inputs.expiry_epoch }}
+          KEY_FINGERPRINT: ${{ inputs.key_fingerprint }}
+          CERT_SHA256: ${{ inputs.cert_sha256 }}
+          QA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REPOSITORY_ID -ne '1469726932' -or $env:GITHUB_REPOSITORY_OWNER_ID -ne '277810005' -or
+             $env:GITHUB_ACTOR_ID -ne '277810005' -or $env:GITHUB_TRIGGERING_ACTOR -ne 'loudply0-eng' -or
+             $env:GITHUB_REF -cne 'refs/heads/main' -or $env:EXPECTED_PUBLIC_COMMIT -cne $env:GITHUB_SHA -or
+             $env:EXPECTED_PUBLIC_COMMIT -cnotmatch '^[0-9a-f]{40}$' -or
+             $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REF_PROTECTED -cne 'true' -or
+             $env:QA_RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows'){throw 'PINNED_OWNER_MAIN_GATE'}
+          if($env:EXPIRY_EPOCH -cnotmatch '^[0-9]{10}$' -or $env:KEY_FINGERPRINT -cnotmatch '^SHA256:[A-Za-z0-9+/]{43}$' -or $env:CERT_SHA256 -cnotmatch '^[0-9a-f]{64}$'){throw 'INGRESS_METADATA_PIN_INVALID'}
+          $remaining=[int64]$env:EXPIRY_EPOCH-[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          if($remaining -le 0 -or $remaining -gt 3600){throw 'INVALID_INGRESS_LIFETIME'}
+      - name: Checkout only reviewed public adapter and package QA files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify reviewed public checkout
+        shell: pwsh
+        run: |
+          if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'PUBLIC_CHECKOUT_PIN_MISMATCH'}
+      - name: Exact historical SDK before any source secret scope
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '8.0.428'
+      - name: Pin official historical runtime packs and apphost before source scope
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          . ./qa/ps5-original-oneoff/safe-cleanup.ps1
+          $parent=Assert-PhysicalDirectory $env:RUNNER_TEMP
+          $work=Join-Path $parent 'ps5-original-source-oneoff-20261226'
+          if(Get-Item -LiteralPath $work -Force -ErrorAction SilentlyContinue){throw 'RUN_WORK_ROOT_ALREADY_EXISTS'}
+          New-Item -ItemType Directory -Path $work|Out-Null
+          $marker=@{run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT}|ConvertTo-Json -Compress
+          [IO.File]::WriteAllText((Join-Path $work 'qa-owned-marker.json'),$marker,[Text.UTF8Encoding]::new($false))
+          $feed=Join-Path $work 'project\nuget';New-Item -ItemType Directory -Path $feed|Out-Null
+          $packs=@(
+            @('Microsoft.NETCore.App.Runtime.win-x64.8.0.34.nupkg','https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/8.0.34/microsoft.netcore.app.runtime.win-x64.8.0.34.nupkg','8924cfef40729b5e5eb75112146626c0b81e45d29436917d32c311c3f795d205'),
+            @('Microsoft.WindowsDesktop.App.Runtime.win-x64.8.0.34.nupkg','https://api.nuget.org/v3-flatcontainer/microsoft.windowsdesktop.app.runtime.win-x64/8.0.34/microsoft.windowsdesktop.app.runtime.win-x64.8.0.34.nupkg','3f522c10d9fd93f42035bfb9ad8ee8300ad8b634c5d00e409bff99dfbcec548f')
+          )
+          foreach($p in $packs){
+            $dest=Join-Path $feed $p[0]
+            Invoke-WebRequest -Uri $p[1] -OutFile $dest -TimeoutSec 120 -ErrorAction Stop
+            if((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $p[2]){throw 'HISTORICAL_RUNTIME_PACK_HASH_MISMATCH'}
+          }
+          $hostFile=Join-Path $env:DOTNET_ROOT 'packs\Microsoft.NETCore.App.Host.win-x64\8.0.34\runtimes\win-x64\native\singlefilehost.exe'
+          if(!(Test-Path -LiteralPath $hostFile -PathType Leaf) -or (Get-FileHash -LiteralPath $hostFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne '5b9e9f32e07aca8c2ddb81cbad18d93e9574079d21e840e16ffa06a4aaa0a541'){throw 'HISTORICAL_SINGLEFILE_HOST_PIN_MISMATCH'}
+          Write-Host 'HISTORICAL_CORE_DESKTOP_RUNTIME_8_0_34_AND_SINGLEFILE_HOST_PINS_VERIFIED'
+      - name: Validate exact public uploader and synthetic CMS toolchain before source or ingress scope
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          . ./qa/ps5-original-oneoff/safe-cleanup.ps1
+          $parent=Assert-PhysicalDirectory $env:RUNNER_TEMP
+          $work=Assert-PhysicalDirectory (Join-Path $parent 'ps5-original-source-oneoff-20261226')
+          $uploader=Join-Path $work 'Hub-QA-Ingress-Windows.py'
+          & python -B -c "import pathlib,subprocess,sys; p=pathlib.Path(sys.argv[1]); p.touch(exist_ok=False); p.write_bytes(subprocess.check_output(['git','show','HEAD:tools/Hub-QA-Ingress-Windows.py']))" $uploader
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $uploader -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd3a3c82b954fcb675234908a7af5d00349fcd2be5c90eafdb7328098e7958f2b'){throw 'EXACT_REVIEWED_UPLOADER_PIN_MISMATCH'}
+          & python -B $uploader --selftest
+          if($LASTEXITCODE -ne 0){throw 'SYNTHETIC_INGRESS_TOOLCHAIN_REFUSED'}
+      - name: Build original-source 0.1.7 candidate and two-member bundle in private runner scratch
+        shell: pwsh
+        env:
+          PS5_QA_20261226_017_PKG_SRC_A: ${{ secrets.PS5_QA_20261226_017_PKG_SRC_A }}
+          PS5_QA_20261226_017_PKG_SRC_B: ${{ secrets.PS5_QA_20261226_017_PKG_SRC_B }}
+          PS5_QA_20261226_017_PKG_SRC_C: ${{ secrets.PS5_QA_20261226_017_PKG_SRC_C }}
+          PS5_QA_20261226_017_PKG_SRC_D: ${{ secrets.PS5_QA_20261226_017_PKG_SRC_D }}
+        run: |
+          $ErrorActionPreference='Stop'
+          python -B qa/ps5-original-package/package.py
+          if($LASTEXITCODE -ne 0){throw 'ORIGINAL_SOURCE_PACKAGE_BUILD_FAILED'}
+      - name: Actual original bundled EXE and separate original trust QA
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          ./qa/ps5-original-package/run-package-ui.ps1
+      - name: Pin previously qualified exact package and scrub all run-owned source and intermediate directories
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          . ./qa/ps5-original-oneoff/safe-cleanup.ps1
+          $parent=Assert-PhysicalDirectory $env:RUNNER_TEMP
+          $work=Assert-PhysicalDirectory (Join-Path $parent 'ps5-original-source-oneoff-20261226')
+          $m=Get-Item -LiteralPath (Join-Path $work 'qa-owned-marker.json') -Force
+          if($m.PSIsContainer -or ($m.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $m.Length -gt 1024){throw 'RETENTION_MARKER_INVALID'}
+          $marker=Get-Content -LiteralPath $m.FullName -Raw|ConvertFrom-Json
+          if($marker.run_id -cne $env:GITHUB_RUN_ID -or $marker.run_attempt -cne '1'){throw 'RETENTION_OWNED_RUN_PIN_MISMATCH'}
+          if(Test-Path -LiteralPath (Join-Path $work 'project\Source')){throw 'PRIVATE_SOURCE_NOT_SCRUBBED'}
+          foreach($s in 'A','B','C','D'){if([Environment]::GetEnvironmentVariable('PS5_QA_20261226_017_PKG_SRC_'+$s)){throw 'SOURCE_SECRET_REACHED_RETENTION_STEP'}}
+          $package=Join-Path $work 'PS5-Windows-Hub-0.1.7.zip'
+          $pins=@{
+            'PS5-Windows-Hub.exe'=@(71725414,'df12a241676b0b42193999ddafbce77ecc815799b4cd6c6beef41ac8e53c4371');
+            'PS5-Windows-Hub.dll'=@(269312,'411ebfaab385837cb798b4985974a1ab4cd7837eb63689ead480ed254a1a6ad8')
+          }
+          $pkgItem=Get-Item -LiteralPath $package -Force
+          if($pkgItem.PSIsContainer -or ($pkgItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $pkgItem.Length -ne 66235040 -or (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() -cne '5685426e8f56db80dd4c5a0f3da78db710f9d35774c30fc31ed50f63a7ec9403'){throw 'PREVIOUSLY_QUALIFIED_PACKAGE_PIN_MISMATCH'}
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive=[IO.Compression.ZipFile]::OpenRead($package)
+          try{
+            if($archive.Entries.Count -ne 2){throw 'EXACT_TWO_MEMBERS_REQUIRED'}
+            $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach($entry in $archive.Entries){
+              if($entry.FullName -cnotin @('PS5-Windows-Hub.exe','PS5-Windows-Hub.dll') -or !$pins.ContainsKey($entry.FullName) -or !$seen.Add($entry.FullName) -or $entry.Length -ne $pins[$entry.FullName][0]){throw 'QUALIFIED_MEMBER_NAME_SIZE_MISMATCH'}
+              $stream=$entry.Open()
+              try{$digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()}finally{$stream.Dispose()}
+              if($digest -cne $pins[$entry.FullName][1]){throw 'QUALIFIED_MEMBER_DIGEST_MISMATCH'}
+            }
+          }finally{$archive.Dispose()}
+          # Delete only exact known fresh owned directories; fail if unexpected directories or files remain.
+          foreach($leaf in @('project','publish','dotnet-home','nuget-cache','package-stage','trust-harness','run-app','fixture','bundle-extract')){
+            Remove-ExactlyOwnedTree (Join-Path $work $leaf) $work $leaf
+          }
+          $allowed=@('qa-owned-marker.json','package-receipt.json','trust-receipt.json','PS5-Windows-Hub-0.1.7.zip','Hub-QA-Ingress-Windows.py')
+          foreach($item in Get-ChildItem -LiteralPath $work -Force){
+            if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Name -cnotin $allowed){throw 'UNEXPECTED_RETENTION_FILES'}
+          }
+          Write-Host 'PS5_PREVIOUSLY_QUALIFIED_EXACT_PACKAGE_AND_TWO_MEMBER_PINS_PASS_SOURCE_AND_INTERMEDIATES_SCRUBBED'
+      - name: Encrypt exact qualified package and one-use SSH private transfer only
+        shell: pwsh
+        env:
+          EXPECTED_PUBLIC_COMMIT: ${{ inputs.expected_public_commit }}
+          EXPIRY_EPOCH: ${{ inputs.expiry_epoch }}
+          KEY_FINGERPRINT: ${{ inputs.key_fingerprint }}
+          CERT_SHA256: ${{ inputs.cert_sha256 }}
+          QA_INGRESS_SSH_PRIVATE_B64: ${{ secrets.PS5_QA_20261226_017_INGRESS_SSH }}
+          QA_INGRESS_PUBLIC_CERT_B64: ${{ secrets.PS5_QA_20261226_017_INGRESS_CERT }}
+        run: |
+          $ErrorActionPreference='Stop'
+          . ./qa/ps5-original-oneoff/safe-cleanup.ps1
+          $parent=Assert-PhysicalDirectory $env:RUNNER_TEMP
+          $work=Assert-PhysicalDirectory (Join-Path $parent 'ps5-original-source-oneoff-20261226')
+          $uploader=Join-Path $work 'Hub-QA-Ingress-Windows.py'
+          $package=Join-Path $work 'PS5-Windows-Hub-0.1.7.zip'
+          if((Get-FileHash -LiteralPath $uploader -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd3a3c82b954fcb675234908a7af5d00349fcd2be5c90eafdb7328098e7958f2b'){throw 'EXACT_REVIEWED_UPLOADER_PIN_MISMATCH'}
+          if($env:EXPECTED_PUBLIC_COMMIT -cnotmatch '^[0-9a-f]{40}$' -or $env:EXPECTED_PUBLIC_COMMIT -cne $env:GITHUB_SHA -or $env:EXPIRY_EPOCH -cnotmatch '^[0-9]{10}$' -or $env:KEY_FINGERPRINT -cnotmatch '^SHA256:[A-Za-z0-9+/]{43}$' -or $env:CERT_SHA256 -cnotmatch '^[0-9a-f]{64}$'){throw 'INGRESS_METADATA_PIN_INVALID'}
+          & python -B $uploader --app ps5 --package $package --size 66235040 --sha256 '5685426e8f56db80dd4c5a0f3da78db710f9d35774c30fc31ed50f63a7ec9403' --expires $env:EXPIRY_EPOCH --key-fingerprint $env:KEY_FINGERPRINT --cert-sha256 $env:CERT_SHA256 --expected-commit $env:EXPECTED_PUBLIC_COMMIT
+          if($LASTEXITCODE -ne 0){throw 'PRIVATE_ONE_USE_RETENTION_FAILED'}
+          Write-Host 'PS5_EXACT_CANDIDATE_PRIVATE_RETENTION_RECEIPT_PASS_NO_ARTIFACT_NO_SIGN_NO_PUBLICATION'
+      - name: Always scrub run-owned source compiled package runtime files
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if(Test-Path -LiteralPath './qa/ps5-original-oneoff/safe-cleanup.ps1' -PathType Leaf){
+            . ./qa/ps5-original-oneoff/safe-cleanup.ps1
+            Remove-RunOwnedWork
+          }elseif(Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'ps5-original-source-oneoff-20261226') -Force -ErrorAction SilentlyContinue){
+            throw 'CLEANUP_GUARD_UNAVAILABLE_WORK_ROOT_EXISTS'
+          }else{Write-Host 'SOURCE_QA_NOT_STARTED_NO_WORK_ROOT'}
+# Receipt-only logs; only exact qualified candidate encrypted transfer to existing one-use private QA sink.
+# No public artifact, production signing/publication or installer/updater execution.
+# Owner removes four one-off source chunks and two one-use ingress inputs after terminal, including failure/cancellation.
