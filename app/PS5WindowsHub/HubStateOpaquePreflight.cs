@@ -123,3 +123,46 @@ internal static class HubStateOpaquePreflight
             same ? "OPAQUE_BYTES_PRESERVED_SCHEMA_NOT_MAPPED" : "SHADOW_DIFFERS_NO_WRITE");
     }
 }
+
+
+// Measured only on the fresh authenticated 0.1.6 Sandbox state, with no values emitted.
+// The empty collections disclose no element schema and no field meanings have been mapped.
+internal sealed record Original016ShapeCheck(int RequiredFieldsMatched, IReadOnlyList<string> Missing,
+    IReadOnlyList<string> WrongType, IReadOnlyList<HubStateShape> UnreviewedShapes)
+{
+    internal bool KnownFieldsMatch => RequiredFieldsMatched == 18 && Missing.Count == 0 && WrongType.Count == 0;
+    internal bool MatchesFreshObservedShape => KnownFieldsMatch && UnreviewedShapes.Count == 0;
+    internal bool CollectionElementSchemaKnown => false;
+    internal bool MigrationProven => false;
+}
+
+internal static class Original016MeasuredShape
+{
+    private static readonly IReadOnlyDictionary<string,string> Required = new Dictionary<string,string>(StringComparer.Ordinal)
+    {
+        ["EngineMode"]="number",["Fullscreen"]="boolean",["GuestLog"]="boolean",["HubEveryVblank"]="boolean",
+        ["IntelCompatibility"]="boolean",["KytyDirectory"]="string",["LastSelectedGame"]="string",["LibraryGames"]="array",
+        ["Profiles"]="array",["RefreshRate"]="number",["RelaxedShaders"]="boolean",["ScanRoots"]="array",
+        ["SchemaVersion"]="number",["ShaderCache"]="boolean",["ShaderValidation"]="boolean",["ShowFpsOverlay"]="boolean",
+        ["SystemLanguage"]="number",["VulkanValidation"]="boolean"
+    };
+
+    internal static Original016ShapeCheck Check(HubStateInspection inspection)
+    {
+        var missing = new List<string>();
+        var wrong = new List<string>();
+        int matched = 0;
+        foreach (var field in Required.OrderBy(x => x.Key,StringComparer.Ordinal))
+        {
+            var path = "$." + field.Key;
+            var exact = inspection.Shapes.Where(x => x.Path == path).ToArray();
+            if (exact.Length == 0) missing.Add(field.Key);
+            else if (exact.Length != 1 || exact[0].JsonType != field.Value) wrong.Add(field.Key);
+            else matched++;
+        }
+        // Unobserved root fields and nested element shapes are retained as opaque bytes, not rejected or mapped.
+        var unreviewed = inspection.Shapes.Where(x => x.Path != "$" &&
+            !Required.Keys.Any(k => x.Path == "$." + k)).ToArray();
+        return new(matched,missing,wrong,unreviewed);
+    }
+}
