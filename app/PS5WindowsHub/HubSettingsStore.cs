@@ -23,7 +23,7 @@ internal static class HubSettingsStore
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrWhiteSpace(local))
                 throw new InvalidOperationException("Local application data directory is unavailable.");
-            return Path.Combine(local, "PS5WindowsHub", "settings.json");
+            return Path.Combine(local, "PS5WindowsHubDiagnosticsPreview", "settings.json");
         }
     }
 
