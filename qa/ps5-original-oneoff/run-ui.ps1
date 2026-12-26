@@ -3,14 +3,21 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'loudply0-eng/PS5-Windows-Hub-Builder' -or $env:GITHUB_REF -cne 'refs/heads/main'){throw 'RUNNER_SCOPE_REFUSED'}
 foreach($s in 'A','B','C','D'){if([Environment]::GetEnvironmentVariable('PS5_QA_20261226_016_SRC_'+$s)){throw 'SOURCE_SECRET_REACHED_UI_STEP'}}
-$work=Join-Path $env:RUNNER_TEMP 'ps5-original-source-oneoff-20261226'
+. "$PSScriptRoot\safe-cleanup.ps1"
+$runnerTemp=Assert-PhysicalDirectory $env:RUNNER_TEMP
+$work=Join-Path $runnerTemp 'ps5-original-source-oneoff-20261226'
+[void](Assert-PhysicalDirectory $work)
 $harness=Join-Path $work 'harness\OriginalPortUiQa.dll'
 $dotnet=Join-Path $env:DOTNET_ROOT 'dotnet.exe'
 if(!(Test-Path -LiteralPath $harness -PathType Leaf) -or !(Test-Path -LiteralPath $dotnet -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $work 'source'))){throw 'COMPILED_ONLY_SCOPE_REQUIRED'}
-$data=Join-Path $env:LOCALAPPDATA 'PS5WindowsHub'
-$logs=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'PS5 Hub Logs'
-$hubdata=Join-Path $work 'harness\HubData'
-if((Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath $logs) -or (Test-Path -LiteralPath $hubdata)){throw 'RUNNER_NOT_FRESH'}
+$localParent=Assert-PhysicalDirectory $env:LOCALAPPDATA
+$desktopParent=Assert-PhysicalDirectory ([Environment]::GetFolderPath('DesktopDirectory'))
+$harnessParent=Assert-PhysicalDirectory (Join-Path $work 'harness')
+$data=Join-Path $localParent 'PS5WindowsHub'
+$logs=Join-Path $desktopParent 'PS5 Hub Logs'
+$hubdata=Join-Path $harnessParent 'HubData'
+foreach($p in @($data,$logs,$hubdata)){if(Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue){throw 'RUNNER_NOT_FRESH'}}
+$createdData=$false;$createdLogs=$false
 Add-Type -TypeDefinition @'
 using System;
 using System.Security.Cryptography;
@@ -107,7 +114,10 @@ try{
     if($rule.Enabled.ToString() -cne 'True' -or $rule.Action.ToString() -cne 'Block' -or $rule.Direction.ToString() -cne $direction -or $rule.Profile.ToString() -cne 'Any' -or $filter.Program -ine $dotnet){throw 'EXACT_ACTIVE_BLOCK_RULE_NOT_VERIFIED'}
   }
   Write-Host 'EXACT_DOTNET_FIREWALL_BLOCKS_ACTIVE'
-  # Synthetic canaries only. Never read or replace a pre-existing user directory.
+  # Create exact synthetic roots only after prevalidation; track ownership before cleanup.
+  New-Item -ItemType Directory -Path $data -ErrorAction Stop|Out-Null;$createdData=$true
+  New-Item -ItemType Directory -Path $logs -ErrorAction Stop|Out-Null;$createdLogs=$true
+  New-Item -ItemType Directory -Path $hubdata -ErrorAction Stop|Out-Null
   $canaries=@((Join-Path $data 'SyntheticOnly\QA-CANARY-Preferences.txt'),(Join-Path $data 'SyntheticOnly\QA-CANARY-Library.txt'),(Join-Path $logs 'QA-CANARY-Logs.txt'),(Join-Path $hubdata 'QA-CANARY-InstallData.txt'))
   $pins=@{}
   foreach($p in $canaries){[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))|Out-Null;[IO.File]::WriteAllText($p,'synthetic marker only',[Text.UTF8Encoding]::new($false));$pins[$p]=HashFile $p}
@@ -146,6 +156,7 @@ finally{
   if($null -ne $child){[void][Ps5RunnerIsolation]::CloseHandle($child.Job)}
   if($null -ne $process){$process.Dispose()}
   foreach($ruleName in $rules){Remove-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue}
-  # These directories were proven absent at entry and created only in disposable hosted runner.
-  foreach($p in @($data,$logs)){if(Test-Path -LiteralPath $p){Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}}
+  # Remove only roots successfully created by this invocation, after exact physical-tree checks.
+  if($createdData){Remove-ExactlyOwnedTree $data $localParent 'PS5WindowsHub'}
+  if($createdLogs){Remove-ExactlyOwnedTree $logs $desktopParent 'PS5 Hub Logs'}
 }
