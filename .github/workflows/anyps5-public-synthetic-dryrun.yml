@@ -1,0 +1,83 @@
+name: AnyPS5 upstream relinker dry-run synthetic QA
+on:
+  push:
+    branches: [qa/anyps5-upstream-dryrun-20261226]
+permissions:
+  contents: read
+jobs:
+  relinker:
+    if: github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.actor == 'loudply0-eng'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      WINLIBS_RELEASE: 15.2.0posix-14.0.0-ucrt-r7
+      WINLIBS_ZIP: winlibs-x86_64-posix-seh-gcc-15.2.0-mingw-w64ucrt-14.0.0-r7.zip
+      WINLIBS_SHA256: cb2fbad6162540cdf5e1facdce08d4dac359e8cf64f7f696a99274291763b815
+    steps:
+      - name: Checkout only pinned public upstream source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: boykopovar/AnyPS5
+          ref: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
+          persist-credentials: false
+          submodules: false
+      - name: Verify source and pinned upstream toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "62bd7dd61e2b8a7a59262c4c145edff549bae5b9"
+          test "$(git hash-object core/relinker/relinker/tests/test_guest_intel_trampolines.py)" = "d08e54bd55fc5d24ba43b0c7ab2be6b279a07130"
+          curl -sSfL --retry 2 -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
+          echo "$WINLIBS_SHA256  $RUNNER_TEMP/winlibs.zip" | sha256sum -c -
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs > /dev/null
+          echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
+      - name: Build only relinker CLI, no system runtime or games
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ --version
+          cmake -S . -B build-relinker -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DANYPS5_RELINKER_ONLY=ON -DBUILD_TESTING=OFF
+          cmake --build build-relinker --target relinker --parallel 3
+          test -f build-relinker/core/relinker/relinker.exe
+      - name: Probe documented dry-run on upstream synthetic fixture, no executable output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PYTHONDONTWRITEBYTECODE = '1'
+          @'
+          from pathlib import Path
+          import hashlib, subprocess, sys, tempfile
+          repo = Path.cwd()
+          sys.path.insert(0, str(repo / 'core/relinker/relinker/tests'))
+          from test_guest_intel_trampolines import main_fixture
+          exe = (repo / 'build-relinker/core/relinker/relinker.exe').resolve()
+          def digest(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          def snapshot(root):
+              return {str(p.relative_to(root)):(p.stat().st_mode,p.stat().st_mtime_ns,digest(p) if p.is_file() else None) for p in (root,*root.rglob('*'))}
+          with tempfile.TemporaryDirectory(prefix='anyps5-public-fixture-') as tmp:
+              work = Path(tmp)
+              source = work / 'synthetic.elf'
+              source.write_bytes(main_fixture())
+              output = work / 'absent' / 'probe.exe'
+              before = snapshot(work)
+              cmd = [str(exe), '--dry-run', '--windows', '--windows-diagnostics', '--skip-sce-module', '--registry', '--no-patches', str(source), str(output)]
+              p = subprocess.run(cmd, cwd=work, capture_output=True, text=True, encoding='utf-8', timeout=30)
+              print(p.stdout); print(p.stderr)
+              assert p.returncode == 0, p.returncode
+              assert snapshot(work) == before and not output.exists(), 'dry-run modified fixture or wrote output'
+              assert 'Dry run complete' in p.stdout and 'No output files were written.' in p.stdout
+              assert 'Converted executables: 1' in p.stdout and 'Converted modules: 0' in p.stdout
+              planned = [Path(line.removeprefix('Would write: ')) for line in p.stdout.splitlines() if line.startswith('Would write: ')]
+              expected = {output, output.with_suffix('.registry.json'),output.with_suffix('.needed.json'), work/'windows-diagnostics-imports.txt'}
+              assert set(planned) == expected and len(planned) == len(expected), (planned,expected)
+              print('SYNTHETIC_ELF_BYTES=',source.stat().st_size,'SHA256=',digest(source))
+              invalid = work / 'invalid.txt'
+              invalid.write_text('synthetic invalid input, not a game',encoding='utf-8')
+              bad_before = snapshot(work)
+              p = subprocess.run([str(exe),'--dry-run','--windows','--skip-sce-module',str(invalid),str(output)],cwd=work,capture_output=True,text=True,encoding='utf-8',timeout=30)
+              assert p.returncode == 2 and 'FAIL:' in p.stderr and snapshot(work) == bad_before
+              print('RELINKER_BYTES=',exe.stat().st_size,'SHA256=',digest(exe))
+              print('UPSTREAM_SYNTHETIC_DRYRUN_PASS_NO_WRITES_NO_GAME_NO_PRIVATE_RUNTIME_NO_UPLOAD')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic dry-run probe failed.' }
