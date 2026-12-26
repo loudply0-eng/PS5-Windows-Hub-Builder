@@ -49,7 +49,7 @@ internal sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         Controls.Add(root);
 
         var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
@@ -172,8 +172,18 @@ internal sealed class MainForm : Form
     private TabPage BuildSettingsTab(DiagnosticsSettingsPanel panel)
     {
         var page = new TabPage("الإعدادات") { Name = "SettingsPage", BackColor = BackColor, ForeColor = ForeColor, Padding = new Padding(6) };
+        var views = new TabControl { Name = "DiagnosticViews", Dock = DockStyle.Fill,
+            RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, Font = new Font("Segoe UI", 10.5F),
+            SizeMode = TabSizeMode.Fixed, ItemSize = new Size(215, 32), Margin = new Padding(0) };
+        var integrity = new TabPage("سلامة الملفات") { Name = "IntegrityView", BackColor = BackColor };
         panel.Dock = DockStyle.Fill;
-        page.Controls.Add(panel);
+        integrity.Controls.Add(panel);
+        var logs = new TabPage("تحليل سجل اللعبة") { Name = "GameLogView", BackColor = BackColor };
+        logs.Controls.Add(new GameLogSettingsPanel { Dock = DockStyle.Fill });
+        views.TabPages.Add(integrity);
+        views.TabPages.Add(logs);
+        page.Controls.Add(views);
+        views.SelectedTab = integrity;
         return page;
     }
 
