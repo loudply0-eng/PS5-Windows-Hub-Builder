@@ -25,4 +25,30 @@ jobs:
           dotnet tools/WindowsHubDiagnostics/bin/Release/net8.0-windows/WindowsHubDiagnostics.dll --self-test
           if ($LASTEXITCODE -ne 0) { throw "Diagnostic checks failed" }
           Write-Output "DIAGNOSTICS_READ_ONLY_FIXTURES=6/6 PASS"
-          Write-Output "NO_PRIVATE_SOURCE_NO_GAME_NO_INSTALL_NO_PUBLISH_NO_ARTIFACT"
+          Write-Output "NO_PRIVATE_SOURCE_NO_GAME_NO_INSTALL_NO_PUBLISH"
+      - name: Prepare small unsigned QA companion package
+        shell: pwsh
+        run: |
+          $src = 'tools/WindowsHubDiagnostics/bin/Release/net8.0-windows'
+          $out = Join-Path $env:RUNNER_TEMP 'WindowsHubDiagnostics-QA'
+          New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+          $names = @('WindowsHubDiagnostics.exe','WindowsHubDiagnostics.dll','WindowsHubDiagnostics.deps.json','WindowsHubDiagnostics.runtimeconfig.json')
+          foreach ($name in $names) {
+            $f = Get-Item -LiteralPath (Join-Path $src $name)
+            if ($f.Length -le 0) { throw "Empty build output" }
+            Copy-Item -LiteralPath $f.FullName -Destination $out -ErrorAction Stop
+          }
+          if ((Get-ChildItem -LiteralPath $out -File | Measure-Object Length -Sum).Sum -gt 1048576) { throw 'QA bundle too large' }
+          Get-ChildItem -LiteralPath $out -File | Sort-Object Name | ForEach-Object {
+            $h=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Output ("QA_MEMBER=" + $_.Name + " BYTES=" + $_.Length + " SHA256=" + $h)
+          }
+          Write-Output "STANDALONE_UNSIGNED_QA_ONLY"
+      - name: Upload small QA-only package for owner review
+        if: github.actor == 'loudply0-eng'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-hub-diagnostics-unsigned-qa
+          path: ${{ runner.temp }}/WindowsHubDiagnostics-QA
+          retention-days: 1
+          if-no-files-found: error
