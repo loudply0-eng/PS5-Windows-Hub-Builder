@@ -38,7 +38,10 @@ jobs:
           $exe=(Resolve-Path 'qa-stage/PS5-Windows-Hub.exe').Path
           $blocked=Start-Process -FilePath $exe -PassThru -Wait
           if($blocked.ExitCode -ne 90){throw "Ordinary startup not rejected: $($blocked.ExitCode)"}
-          $contract=Start-Process -FilePath $exe -ArgumentList '--qa-package-contract' -PassThru -Wait
+          $contract=Start-Process -FilePath $exe -ArgumentList '--qa-package-contract' -PassThru -Wait -RedirectStandardOutput 'qa-bundle-stdout.txt' -RedirectStandardError 'qa-bundle-stderr.txt'
+          foreach($log in @('qa-bundle-stdout.txt','qa-bundle-stderr.txt')){
+            if((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -le 1048576){Get-Content -LiteralPath $log | Write-Host}
+          }
           if($contract.ExitCode -ne 0){throw "Actual bundled QA gate failed: $($contract.ExitCode)"}
           $r=Get-Content -LiteralPath 'qa-receipt/ps5-stable-shape-qa-receipt.json' -Raw | ConvertFrom-Json
           if($r.marker -cne 'QA_STABLE_SHAPE_017_TWO_MEMBERS_AUTHENTICATED_NO_RELEASE_NO_UPGRADE' -or
