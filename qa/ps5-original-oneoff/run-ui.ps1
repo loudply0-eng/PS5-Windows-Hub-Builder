@@ -152,7 +152,17 @@ try{
     $failure=$report.PSObject.Properties['failure']
     if($exitCode -ne 0){
       # Only harness-generated fixed failure identifier is accepted, not arbitrary source details.
-      if($null -ne $failure -and $failure.Value -is [string] -and $failure.Value -cmatch '^[A-Za-z0-9_]{1,100}
+      if($null -ne $failure -and $failure.Value -is [string] -and $failure.Value -cmatch '^[A-Za-z0-9_]{1,100}$'){Write-Host ('UI_GATE_FAILED='+$failure.Value)}
+      else{Write-Host 'UI_NONZERO_EXIT_WITHOUT_FIXED_FAILURE_RECEIPT'}
+      throw 'ACTUAL_ORIGINAL_UI_TEST_FAILED'
+    }
+    $receiptMode=$report.PSObject.Properties['mode']
+    if($null -ne $failure -or $null -eq $receiptMode -or $receiptMode.Value -isnot [string] -or $receiptMode.Value -cne $mode){throw 'UI_RECEIPT_MODE_OR_FAILURE_INVALID'}
+    foreach($key in @('actual_mainform','actual_general_settings_button','existing_library_graphics_addons_navigation','existing_language_and_update_controls','normal_close','game_launch','updater_launch','source_or_values_emitted','diagnostic_button','diagnostic_dialog_fixture_tests','clipboard_tested')){
+      $prop=$report.PSObject.Properties[$key]
+      if($null -eq $prop -or $prop.Value -isnot [bool]){throw 'UI_RECEIPT_BOOLEAN_REQUIRED'}
+    }
+    if(!$report.actual_mainform -or !$report.actual_general_settings_button -or !$report.existing_library_graphics_addons_navigation -or !$report.existing_language_and_update_controls -or !$report.normal_close -or $report.game_launch -or $report.updater_launch -or $report.source_or_values_emitted){throw 'UI_RECEIPT_INVALID'}
     if($mode -ceq 'baseline'){
       if($report.diagnostic_button -or $report.diagnostic_dialog_fixture_tests -or !(Test-Path -LiteralPath $state -PathType Leaf)){throw 'BASELINE_UI_STATE_REQUIRED'}
       $statePin=HashFile $state
@@ -172,41 +182,6 @@ try{
 }
 finally{
   if($null -ne $child){[Ps5RunnerIsolation]::CloseChild($child)}
-  foreach($ruleName in $rules){Remove-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue}
-  # Remove only roots successfully created by this invocation, after exact physical-tree checks.
-  if($createdData){Remove-ExactlyOwnedTree $data $localParent 'PS5WindowsHub'}
-  if($createdLogs){Remove-ExactlyOwnedTree $logs $desktopParent 'PS5 Hub Logs'}
-}
-){Write-Host ('UI_GATE_FAILED='+$failure.Value)}
-      else{Write-Host 'UI_NONZERO_EXIT_WITHOUT_FIXED_FAILURE_RECEIPT'}
-      throw 'ACTUAL_ORIGINAL_UI_TEST_FAILED'
-    }
-    if($null -ne $failure -or $report.PSObject.Properties['mode'].Value -cne $mode){throw 'UI_RECEIPT_MODE_OR_FAILURE_INVALID'}
-    foreach($key in @('actual_mainform','actual_general_settings_button','existing_library_graphics_addons_navigation','existing_language_and_update_controls','normal_close','game_launch','updater_launch','source_or_values_emitted','diagnostic_button','diagnostic_dialog_fixture_tests','clipboard_tested')){
-      $prop=$report.PSObject.Properties[$key]
-      if($null -eq $prop -or $prop.Value -isnot [bool]){throw 'UI_RECEIPT_BOOLEAN_REQUIRED'}
-    }
-    if(!$report.actual_mainform -or !$report.actual_general_settings_button -or !$report.existing_library_graphics_addons_navigation -or !$report.existing_language_and_update_controls -or !$report.normal_close -or $report.game_launch -or $report.updater_launch -or $report.source_or_values_emitted){throw 'UI_RECEIPT_INVALID'}
-    if($mode -ceq 'baseline'){
-      if($report.diagnostic_button -or $report.diagnostic_dialog_fixture_tests -or !(Test-Path -LiteralPath $state -PathType Leaf)){throw 'BASELINE_UI_STATE_REQUIRED'}
-      $statePin=HashFile $state
-      Write-Host 'BASELINE_ACTUAL_GENERAL_SETTINGS_ORIGINAL_CONTROLS_AND_STATE_PASS'
-    }else{
-      if(!$report.diagnostic_button -or !$report.diagnostic_dialog_fixture_tests -or (HashFile $state) -cne $statePin){throw 'CANDIDATE_UI_OR_STATE_PRESERVATION_FAILED'}
-      if($report.clipboard_tested -and $report.clipboard_reason -ceq 'TWO_SYNTHETIC_REPORTS_EXACT'){Write-Host 'ACTUAL_COPY_BUTTONS_TWO_SYNTHETIC_REPORTS_EXACT'}
-      elseif(!$report.clipboard_tested -and $report.clipboard_reason -cin @('HOSTED_CLIPBOARD_UNAVAILABLE','HOSTED_CLIPBOARD_NOT_EMPTY')){Write-Host ('COPY_BUTTONS_UNVERIFIED='+$report.clipboard_reason)}
-      else{throw 'CLIPBOARD_RECEIPT_INVALID'}
-      Write-Host 'CANDIDATE_ACTUAL_SETTINGS_DIAGNOSTICS_BUTTON_AND_TWO_FIXTURE_TABS_PASS'
-    }
-    foreach($p in $canaries){if((HashFile $p) -cne $pins[$p]){throw 'SYNTHETIC_CANARY_CHANGED'}}
-    if((HashFile (Join-Path $work 'baseline\PS5-Windows-Hub.dll')) -cne $basePin -or (HashFile (Join-Path $work 'candidate\PS5-Windows-Hub.dll')) -cne $candidatePin){throw 'COMPILED_DLL_CHANGED'}
-    [void][Ps5RunnerIsolation]::CloseHandle($child.Job);$child=$null;$process.Dispose();$process=$null
-  }
-  Write-Host 'ORIGINAL_SOURCE_PORT_BASELINE_AND_CANDIDATE_UI_PASS_4_CANARIES_STATE_EXACT_NO_ENGINE_NO_UPDATER_NO_RELEASE'
-}
-finally{
-  if($null -ne $child){[void][Ps5RunnerIsolation]::CloseHandle($child.Job)}
-  if($null -ne $process){$process.Dispose()}
   foreach($ruleName in $rules){Remove-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue}
   # Remove only roots successfully created by this invocation, after exact physical-tree checks.
   if($createdData){Remove-ExactlyOwnedTree $data $localParent 'PS5WindowsHub'}
