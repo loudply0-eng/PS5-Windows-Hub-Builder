@@ -1,0 +1,57 @@
+name: PS5 source-built QA stable identity shape
+on:
+  push:
+    branches: [qa/ps5-stable-shape-017-20261226]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.actor == 'loudply0-eng'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout isolated QA source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup supported .NET8 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish actual self-contained QA binary from source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          dotnet publish app/PS5WindowsHub/PS5WindowsHub.csproj -c Release -r win-x64 --self-contained true -p:QaStableShape=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=false --nologo -o qa-publish
+          if($LASTEXITCODE -ne 0){throw 'Self-contained source build failed.'}
+          $exe='qa-publish/PS5-Windows-Hub.exe'
+          $dll='app/PS5WindowsHub/bin/Release/net8.0-windows/win-x64/PS5-Windows-Hub.dll'
+          if(!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $dll -PathType Leaf)){throw 'Exact source outputs absent.'}
+          New-Item -ItemType Directory -Path qa-stage,qa-package | Out-Null
+          Copy-Item -LiteralPath $exe,$dll -Destination qa-stage
+          if(@(Get-ChildItem -LiteralPath qa-stage -File).Count -ne 2){throw 'Wrong stage count.'}
+          Compress-Archive -LiteralPath 'qa-stage/PS5-Windows-Hub.exe','qa-stage/PS5-Windows-Hub.dll' -DestinationPath 'qa-package/PS5-Windows-Hub-0.1.7.zip' -CompressionLevel Optimal
+      - name: Reject ordinary launch and execute actual compiled QA contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe=(Resolve-Path 'qa-stage/PS5-Windows-Hub.exe').Path
+          $blocked=Start-Process -FilePath $exe -PassThru -Wait
+          if($blocked.ExitCode -ne 90){throw "Ordinary startup not rejected: $($blocked.ExitCode)"}
+          $contract=Start-Process -FilePath $exe -ArgumentList '--qa-package-contract' -PassThru -Wait
+          if($contract.ExitCode -ne 0){throw "Actual bundled QA gate failed: $($contract.ExitCode)"}
+          $r=Get-Content -LiteralPath 'qa-receipt/ps5-stable-shape-qa-receipt.json' -Raw | ConvertFrom-Json
+          if($r.marker -cne 'QA_STABLE_SHAPE_017_TWO_MEMBERS_AUTHENTICATED_NO_RELEASE_NO_UPGRADE' -or
+             $r.ui_assertions -ne 149 -or !$r.actual_self_contained_exe_entrypoint -or !$r.qa_signature_verified -or
+             !$r.qa_key_rejected_by_original -or $r.install_allowed -or $r.publication_allowed -or $r.actual_original_upgrade_proven){
+             throw 'Receipt verification failed.'
+          }
+          $r | ConvertTo-Json -Depth 6 | Write-Host
+          Write-Host 'ORDINARY_LAUNCH_REJECTED_90_NO_HOST_INSTALL'
+      - name: Preserve tiny QA receipt only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ps5-stable-shape-017-receipt
+          path: qa-receipt/ps5-stable-shape-qa-receipt.json
+          retention-days: 1
+          if-no-files-found: error
