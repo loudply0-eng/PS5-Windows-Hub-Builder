@@ -32,10 +32,10 @@ internal sealed class MainForm : Form
     internal string SelectedPreviewView { get; private set; } = "";
     private string Relinker => Path.Combine(AppContext.BaseDirectory, "relinker.exe");
 
-    public MainForm(string? isolatedSettingsPath = null, DiagnosticsSettingsPanel? diagnosticsPanel = null)
+    public MainForm(string? isolatedSettingsPath = null, DiagnosticsSettingsPanel? diagnosticsPanel = null, SandboxRuntimeConfig? sandboxConfig = null)
     {
         settingsPath = isolatedSettingsPath;
-        Text = "PS5 WINDOWS HUB | تشخيص - نسخة اختبار مستقلة";
+        Text = sandboxConfig is null ? "PS5 WINDOWS HUB | تشخيص - نسخة اختبار مستقلة" : "PS5 WINDOWS HUB | نسخة اختبار مستقلة — Kyty";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(860, 700);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -63,7 +63,7 @@ internal sealed class MainForm : Form
         heading.Controls.Add(new Label { Name = "PreviewHeading", Text = "PS5 WINDOWS HUB", Dock = DockStyle.Fill,
             Font = new Font("Segoe UI", 22F, FontStyle.Bold), ForeColor = PreviewTheme.Text,
             RightToLeft = RightToLeft.No, TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(0) }, 0, 0);
-        heading.Controls.Add(new Label { Name = "PreviewSubtitle", Text = "مركز التشخيص | فحص الملفات وتحليل سجل اللعبة",
+        heading.Controls.Add(new Label { Name = "PreviewSubtitle", Text = sandboxConfig is null ? "مركز التشخيص | فحص الملفات وتحليل سجل اللعبة" : "مركز الاختبار | مكتبة الألعاب والإعدادات",
             Dock = DockStyle.Fill, ForeColor = PreviewTheme.Muted, Font = new Font("Segoe UI", 11F),
             TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(0) }, 0, 1);
         var badge = new Label { Name = "PreviewBadge", Text = "نسخة اختبار معزولة", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10F, FontStyle.Bold),
@@ -77,26 +77,27 @@ internal sealed class MainForm : Form
         var updateNotice = new Label { Name = "PreviewUpdateNotice", Dock = DockStyle.Fill,
             BackColor = PreviewTheme.Notice, ForeColor = PreviewTheme.Text, Font = new Font("Segoe UI", 10.5F),
             TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 0, 8),
-            Text = "التحديث الرسمي معطّل هنا | لا محركات، لا تغيير للنسخة الأصلية ولا رفع للملفات" };
+            Text = sandboxConfig is null ? "التحديث الرسمي معطّل هنا | لا محركات، لا تغيير للنسخة الأصلية ولا رفع للملفات" : "بيئة اختبار فقط | لا تثبيت رسمي، ولا تغيير للأصل، والمحرك يشترط التحقق" };
         root.Controls.Add(updateNotice, 0, 1);
 
         var workspace = new TableLayoutPanel { Name = "PreviewWorkspace", Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
             Margin = new Padding(0), RightToLeft = RightToLeft.Yes, BackColor = PreviewTheme.Canvas };
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 192));
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var sidebar = new TableLayoutPanel { Name = "PreviewSidebar", Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
+        var sidebar = new TableLayoutPanel { Name = "PreviewSidebar", Dock = DockStyle.Fill, ColumnCount = 1, RowCount = sandboxConfig is null ? 5 : 6,
             Padding = new Padding(9), Margin = new Padding(8, 0, 0, 0), BackColor = PreviewTheme.Surface };
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        if (sandboxConfig is not null) sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         sidebar.Controls.Add(new Label { Name = "SettingsCaption", Text = "الإعدادات", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 14F, FontStyle.Bold),
             ForeColor = PreviewTheme.Text, TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(6,0,6,0) }, 0, 0);
         var content = new Panel { Name = "SettingsPage", Dock = DockStyle.Fill, BackColor = PreviewTheme.Surface, Margin = new Padding(0) };
         var integrity = diagnosticsPanel ?? new DiagnosticsSettingsPanel();
         var logs = new GameLogSettingsPanel();
-        var games = BuildUnavailableGamesTab();
+        Control games = sandboxConfig is null ? BuildUnavailableGamesTab() : new SandboxGamesPage(sandboxConfig);
         void AddView(string name, string caption, Control page, int row)
         {
             page.Dock = DockStyle.Fill;
@@ -114,14 +115,15 @@ internal sealed class MainForm : Form
         }
         AddView("Integrity", "سلامة الملفات", integrity, 1);
         AddView("GameLog", "تحليل سجل اللعبة", logs, 2);
-        AddView("Games", "الألعاب · غير متاحة", games, 3);
+        AddView("Games", sandboxConfig is null ? "الألعاب · غير متاحة" : "مكتبة الألعاب", games, 3);
+        if (sandboxConfig is not null) AddView("Update", "فحص التحديث", new SandboxUpdatePage(), 4);
         sidebar.Controls.Add(new Label { Name = "SidebarNote", Text = "قراءة محلية فقط\nلا تثبيت ولا رفع",
             Dock = DockStyle.Fill, ForeColor = PreviewTheme.Muted, Font = new Font("Segoe UI", 10F),
-            TextAlign = ContentAlignment.BottomRight, Margin = new Padding(6,0,6,6) }, 0, 4);
+            TextAlign = ContentAlignment.BottomRight, Margin = new Padding(6,0,6,6) }, 0, sandboxConfig is null ? 4 : 5);
         workspace.Controls.Add(sidebar, 0, 0);
         workspace.Controls.Add(content, 1, 0);
         root.Controls.Add(workspace, 0, 2);
-        SelectPreviewView("Integrity");
+        SelectPreviewView(sandboxConfig is null ? "Integrity" : "Games");
 
         status.Name = "PreviewFooter";
         status.Dock = DockStyle.Fill;
@@ -158,7 +160,7 @@ internal sealed class MainForm : Form
         if (!string.Equals(savedEngineDirectory, kytyDirectory.Text, StringComparison.OrdinalIgnoreCase)) SaveSettings();
         foreach (var control in new Control[] { launchGame, stopGame, openKyty, convert, browseInput, browseOutput, browseKyty, browseGameFolder, browseGameFile }) control.Enabled = false;
         input.ReadOnly = output.ReadOnly = kytyDirectory.ReadOnly = gameInput.ReadOnly = true;
-        SetStatus("جاهز للفحص | لا تعديل للملفات الأصلية.");
+        SetStatus(sandboxConfig is null ? "جاهز للفحص | لا تعديل للملفات الأصلية." : "نسخة اختبار مستقلة | لا تثبيت رسمي، لا تعديل للأصل.");
 
         Shown += async (_, _) =>
         {
