@@ -28,6 +28,8 @@ internal sealed class MainForm : Form
     private Process? kytyProcess;
     private static readonly bool EnableSecureUpdates = false; // Isolated diagnostic preview: never contact or activate the original update feed.
     private readonly string? settingsPath;
+    private readonly Dictionary<string, (Control Page, Button Nav)> previewViews = new();
+    internal string SelectedPreviewView { get; private set; } = "";
     private string Relinker => Path.Combine(AppContext.BaseDirectory, "relinker.exe");
 
     public MainForm(string? isolatedSettingsPath = null, DiagnosticsSettingsPanel? diagnosticsPanel = null)
@@ -38,67 +40,98 @@ internal sealed class MainForm : Form
         MinimumSize = new Size(860, 700);
         AutoScaleMode = AutoScaleMode.Dpi;
         Size = new Size(1060, 760);
-        BackColor = Color.FromArgb(16, 20, 29);
-        ForeColor = Color.FromArgb(235, 239, 246);
+        BackColor = PreviewTheme.Canvas;
+        ForeColor = PreviewTheme.Text;
         Font = new Font("Segoe UI", 10F);
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
 
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(16), BackColor = BackColor };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            Padding = new Padding(18), BackColor = PreviewTheme.Canvas };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         Controls.Add(root);
 
-        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-            Margin = new Padding(0), BackColor = BackColor };
-        heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
+            Padding = new Padding(14, 2, 14, 0), Margin = new Padding(0, 0, 0, 8), BackColor = PreviewTheme.Surface };
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 174));
+        heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         heading.Controls.Add(new Label { Name = "PreviewHeading", Text = "PS5 WINDOWS HUB", Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 23F, FontStyle.Bold), ForeColor = Color.White,
+            Font = new Font("Segoe UI", 22F, FontStyle.Bold), ForeColor = PreviewTheme.Text,
             RightToLeft = RightToLeft.No, TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(0) }, 0, 0);
-        heading.Controls.Add(new Label { Name = "PreviewSubtitle", Text = "نسخة اختبار مستقلة للتشخيص فقط — لا تتضمن محركات أو تحديثات أصلية",
-            Dock = DockStyle.Fill, ForeColor = Color.FromArgb(207, 220, 237), Font = new Font("Segoe UI", 11F),
+        heading.Controls.Add(new Label { Name = "PreviewSubtitle", Text = "مركز التشخيص | فحص الملفات وتحليل سجل اللعبة",
+            Dock = DockStyle.Fill, ForeColor = PreviewTheme.Muted, Font = new Font("Segoe UI", 11F),
             TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(0) }, 0, 1);
+        var badge = new Label { Name = "PreviewBadge", Text = "نسخة اختبار معزولة", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+            ForeColor = PreviewTheme.BadgeText, BackColor = PreviewTheme.BadgeSurface, TextAlign = ContentAlignment.MiddleCenter,
+            Margin = new Padding(8, 24, 8, 24) };
+        heading.Controls.Add(badge, 1, 0);
+        heading.SetRowSpan(badge, 2);
         root.Controls.Add(heading, 0, 0);
 
-        // A status label, not a misleading disabled Update button.
         update.Enabled = false;
         var updateNotice = new Label { Name = "PreviewUpdateNotice", Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(39, 51, 70), ForeColor = Color.FromArgb(230, 240, 252),
-            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight,
-            Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 0, 4),
-            Text = "حالة التحديث: معطّل في بيئة الاختبار — لا تغييرات على الإصدار الرسمي" };
+            BackColor = PreviewTheme.Notice, ForeColor = PreviewTheme.Text, Font = new Font("Segoe UI", 10.5F),
+            TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 0, 8),
+            Text = "التحديث الرسمي معطّل هنا | لا محركات، لا تغيير للنسخة الأصلية ولا رفع للملفات" };
         root.Controls.Add(updateNotice, 0, 1);
 
-        var tabs = new TabControl { Name = "PreviewTabs", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F),
-            RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, SizeMode = TabSizeMode.Fixed,
-            ItemSize = new Size(210, 36), Padding = new Point(12, 6), Margin = new Padding(0) };
-        // Diagnostic-only preview: no legacy ELF tool and no engine launch controls.
-        tabs.TabPages.Add(BuildUnavailableGamesTab());
-        tabs.TabPages.Add(BuildSettingsTab(diagnosticsPanel ?? new DiagnosticsSettingsPanel()));
-        root.Controls.Add(tabs, 0, 2);
-        tabs.SelectedIndex = 1;
+        var workspace = new TableLayoutPanel { Name = "PreviewWorkspace", Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+            Margin = new Padding(0), RightToLeft = RightToLeft.Yes, BackColor = PreviewTheme.Canvas };
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 192));
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var sidebar = new TableLayoutPanel { Name = "PreviewSidebar", Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
+            Padding = new Padding(9), Margin = new Padding(8, 0, 0, 0), BackColor = PreviewTheme.Surface };
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        sidebar.Controls.Add(new Label { Name = "SettingsCaption", Text = "الإعدادات", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 14F, FontStyle.Bold),
+            ForeColor = PreviewTheme.Text, TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(6,0,6,0) }, 0, 0);
+        var content = new Panel { Name = "SettingsPage", Dock = DockStyle.Fill, BackColor = PreviewTheme.Surface, Margin = new Padding(0) };
+        var integrity = diagnosticsPanel ?? new DiagnosticsSettingsPanel();
+        var logs = new GameLogSettingsPanel();
+        var games = BuildUnavailableGamesTab();
+        void AddView(string name, string caption, Control page, int row)
+        {
+            page.Dock = DockStyle.Fill;
+            content.Controls.Add(page);
+            var nav = new Button { Name = "Nav" + name, Text = caption, Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleRight, RightToLeft = RightToLeft.Yes, Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+                ForeColor = PreviewTheme.Text, BackColor = PreviewTheme.Surface, Cursor = Cursors.Hand,
+                Margin = new Padding(0,4,0,4), Padding = new Padding(9,0,9,0), UseVisualStyleBackColor = false };
+            nav.FlatAppearance.BorderSize = 1;
+            nav.FlatAppearance.BorderColor = PreviewTheme.Border;
+            nav.FlatAppearance.MouseOverBackColor = PreviewTheme.SecondaryHover;
+            nav.Click += (_, _) => SelectPreviewView(name);
+            previewViews.Add(name, (page, nav));
+            sidebar.Controls.Add(nav, 0, row);
+        }
+        AddView("Integrity", "سلامة الملفات", integrity, 1);
+        AddView("GameLog", "تحليل سجل اللعبة", logs, 2);
+        AddView("Games", "الألعاب · غير متاحة", games, 3);
+        sidebar.Controls.Add(new Label { Name = "SidebarNote", Text = "قراءة محلية فقط\nلا تثبيت ولا رفع",
+            Dock = DockStyle.Fill, ForeColor = PreviewTheme.Muted, Font = new Font("Segoe UI", 10F),
+            TextAlign = ContentAlignment.BottomRight, Margin = new Padding(6,0,6,6) }, 0, 4);
+        workspace.Controls.Add(sidebar, 0, 0);
+        workspace.Controls.Add(content, 1, 0);
+        root.Controls.Add(workspace, 0, 2);
+        SelectPreviewView("Integrity");
 
+        status.Name = "PreviewFooter";
         status.Dock = DockStyle.Fill;
         status.TextAlign = ContentAlignment.MiddleRight;
-        status.ForeColor = Color.FromArgb(120, 196, 255);
+        status.Font = new Font("Segoe UI", 10F);
+        status.ForeColor = PreviewTheme.Muted;
         root.Controls.Add(status, 0, 3);
 
-        log.Dock = DockStyle.Fill;
+        // Only a private compatibility field for the legacy, unexposed functions; no fake or redundant log surface.
         log.ReadOnly = true;
-        log.BackColor = Color.FromArgb(10, 13, 20);
-        log.ForeColor = Color.FromArgb(206, 216, 230);
-        log.BorderStyle = BorderStyle.FixedSingle;
-        log.Font = new Font("Segoe UI", 10F);
-        log.RightToLeft = RightToLeft.Yes;
-        log.Text = "PS5 WINDOWS HUB — Diagnostics Preview\r\n"
-            + "نسخة معزولة لتجربة الإعدادات والتشخيص فقط.\r\n"
-            + "لا تتضمن المحركات أو الألعاب أو ملفات النظام أو مثبت التحديثات الرسمي.\r\n"
-            + "تم تعطيل إجراءات التشغيل والتحويل والتحديث في هذه النسخة.\r\n";
-        root.Controls.Add(log, 0, 4);
         var savedSettings = HubSettingsStore.Load(settingsPath);
         var savedEngineDirectory = savedSettings.KytyDirectory;
         var savedEngineIsValid = false;
@@ -149,41 +182,38 @@ internal sealed class MainForm : Form
 
     internal bool DiagnosticPreviewSafe => !EnableSecureUpdates && !update.Enabled && !launchGame.Enabled && !convert.Enabled && !openKyty.Enabled && input.ReadOnly && output.ReadOnly && kytyDirectory.ReadOnly && gameInput.ReadOnly;
 
-    private TabPage BuildUnavailableGamesTab()
+    internal void SelectPreviewView(string name)
     {
-        var page = new TabPage("الألعاب · غير متاحة") { Name = "PreviewGamesPage", BackColor = BackColor,
-            ForeColor = ForeColor, Padding = new Padding(18) };
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-            Padding = new Padding(16), BackColor = BackColor };
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
-        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        body.Controls.Add(new Label { Name = "PreviewGamesTitle", Text = "تشغيل الألعاب غير متاح في نسخة الاختبار",
-            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16F, FontStyle.Bold), ForeColor = Color.White,
-            TextAlign = ContentAlignment.MiddleRight }, 0, 0);
-        body.Controls.Add(new Label { Name = "PreviewGamesExplanation", Text =
-            "هذه النسخة مخصصة لفحص سلامة ملفات البرنامج فقط. لا تتضمن محركات أو أدوات تشغيل أو تحويل.\n\n"
-            + "انتقل إلى الإعدادات لتجربة فحص الملفات دون تغيير النسخة الأصلية.",
-            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 12F), ForeColor = Color.FromArgb(207, 220, 237),
-            TextAlign = ContentAlignment.TopRight }, 0, 1);
-        page.Controls.Add(body);
-        return page;
+        if (!previewViews.TryGetValue(name, out var selected)) return;
+        SelectedPreviewView = name;
+        foreach (var entry in previewViews)
+        {
+            var active = entry.Key == name;
+            entry.Value.Page.Visible = active;
+            entry.Value.Nav.BackColor = active ? PreviewTheme.ActiveNav : PreviewTheme.Surface;
+            entry.Value.Nav.FlatAppearance.BorderColor = active ? PreviewTheme.Accent : PreviewTheme.Border;
+        }
+        selected.Page.BringToFront();
+        selected.Page.PerformLayout();
     }
 
-    private TabPage BuildSettingsTab(DiagnosticsSettingsPanel panel)
+    private Panel BuildUnavailableGamesTab()
     {
-        var page = new TabPage("الإعدادات") { Name = "SettingsPage", BackColor = BackColor, ForeColor = ForeColor, Padding = new Padding(6) };
-        var views = new TabControl { Name = "DiagnosticViews", Dock = DockStyle.Fill,
-            RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, Font = new Font("Segoe UI", 10.5F),
-            SizeMode = TabSizeMode.Fixed, ItemSize = new Size(215, 32), Margin = new Padding(0) };
-        var integrity = new TabPage("سلامة الملفات") { Name = "IntegrityView", BackColor = BackColor };
-        panel.Dock = DockStyle.Fill;
-        integrity.Controls.Add(panel);
-        var logs = new TabPage("تحليل سجل اللعبة") { Name = "GameLogView", BackColor = BackColor };
-        logs.Controls.Add(new GameLogSettingsPanel { Dock = DockStyle.Fill });
-        views.TabPages.Add(integrity);
-        views.TabPages.Add(logs);
-        page.Controls.Add(views);
-        views.SelectedTab = integrity;
+        var page = new Panel { Name = "PreviewGamesPage", BackColor = PreviewTheme.Surface,
+            ForeColor = PreviewTheme.Text, Padding = new Padding(18) };
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            Padding = new Padding(12), BackColor = PreviewTheme.Surface };
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 90));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        body.Controls.Add(new Label { Name = "PreviewGamesTitle", Text = "تشغيل الألعاب غير متاح في نسخة الاختبار",
+            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16F, FontStyle.Bold), ForeColor = PreviewTheme.Text,
+            TextAlign = ContentAlignment.MiddleRight }, 0, 0);
+        body.Controls.Add(new Label { Name = "PreviewGamesExplanation", Text =
+            "هذه النسخة مخصصة لفحص سلامة الملفات وتحليل السجلات. لا تتضمن محركات أو أدوات تشغيل أو تحويل.\n\n"
+            + "انتقل إلى سلامة الملفات أو تحليل سجل اللعبة من القائمة الجانبية لتجربة أدوات التشخيص.",
+            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 12F), ForeColor = PreviewTheme.Muted,
+            TextAlign = ContentAlignment.TopRight }, 0, 1);
+        page.Controls.Add(body);
         return page;
     }
 
