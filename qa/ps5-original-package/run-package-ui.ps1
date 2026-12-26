@@ -2,7 +2,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'loudply0-eng/PS5-Windows-Hub-Builder' -or $env:GITHUB_REF -cne 'refs/heads/main'){throw 'RUNNER_SCOPE_REFUSED'}
-foreach($s in 'A','B','C','D'){if([Environment]::GetEnvironmentVariable('PS5_QA_20261226_016_SRC_'+$s)){throw 'SOURCE_SECRET_REACHED_PACKAGE_UI_STEP'}}
+foreach($s in 'A','B','C','D'){if([Environment]::GetEnvironmentVariable('PS5_QA_20261226_017_PKG_SRC_'+$s)){throw 'SOURCE_SECRET_REACHED_PACKAGE_UI_STEP'}}
 . "$PSScriptRoot\..\ps5-original-oneoff\safe-cleanup.ps1"
 $runnerTemp=Assert-PhysicalDirectory $env:RUNNER_TEMP
 $work=Assert-PhysicalDirectory (Join-Path $runnerTemp 'ps5-original-source-oneoff-20261226')
