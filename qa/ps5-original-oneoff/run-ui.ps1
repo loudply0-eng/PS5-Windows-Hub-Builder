@@ -51,8 +51,25 @@ public static class Ps5RunnerIsolation {
   [DllImport("kernel32.dll",SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateProcess(IntPtr process,uint code);
   [DllImport("kernel32.dll",SetLastError=true)] public static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process,out uint exitCode);
   public sealed class Child {
-    public int Pid; public IntPtr Job;
+    public int Pid; public IntPtr Job; public IntPtr ProcessHandle;
+  }
+  public static uint WaitForExitCode(Child child,uint milliseconds) {
+    if(child==null||child.ProcessHandle==IntPtr.Zero)throw new InvalidOperationException("No retained QA process handle");
+    uint result=WaitForSingleObject(child.ProcessHandle,milliseconds);
+    if(result==258)throw new TimeoutException("QA process timeout");
+    if(result!=0)throw new Win32Exception();
+    if(!GetExitCodeProcess(child.ProcessHandle,out uint exitCode))throw new Win32Exception();
+    if(exitCode==259)throw new InvalidOperationException("Signaled process reported STILL_ACTIVE");
+    return exitCode;
+  }
+  public static void CloseChild(Child child) {
+    if(child==null)return;
+    // Closing this single-process kill-on-close Job terminates only the isolated QA child if needed.
+    if(child.Job!=IntPtr.Zero){CloseHandle(child.Job);child.Job=IntPtr.Zero;}
+    if(child.ProcessHandle!=IntPtr.Zero){CloseHandle(child.ProcessHandle);child.ProcessHandle=IntPtr.Zero;}
   }
   public static Child StartSingleProcess(string app,string cwd,string harness,string mode) {
     IntPtr job=CreateJobObject(IntPtr.Zero,null);
@@ -82,11 +99,11 @@ public static class Ps5RunnerIsolation {
       if(!IsProcessInJob(pi.hProcess,job,out bool inJob)||!inJob) throw new InvalidOperationException("Process not isolated in single-process job");
       if(ResumeThread(pi.hThread)==uint.MaxValue) throw new Win32Exception();
       started=true;
-      return new Child{Pid=(int)pi.dwProcessId,Job=job};
+      return new Child{Pid=(int)pi.dwProcessId,Job=job,ProcessHandle=pi.hProcess};
     } finally {
       if(!started){if(pi.hProcess!=IntPtr.Zero)TerminateProcess(pi.hProcess,1);CloseHandle(job);}
       if(pi.hThread!=IntPtr.Zero)CloseHandle(pi.hThread);
-      if(pi.hProcess!=IntPtr.Zero)CloseHandle(pi.hProcess);
+      if(!started&&pi.hProcess!=IntPtr.Zero)CloseHandle(pi.hProcess);
       if(data!=IntPtr.Zero)Marshal.FreeHGlobal(data);
       if(environment!=IntPtr.Zero)Marshal.FreeHGlobal(environment);
     }
@@ -102,7 +119,7 @@ foreach($name in $activeNames){
 }
 $bypass=@(Get-NetFirewallRule -PolicyStore ActiveStore -Enabled True -Action Allow -ErrorAction Stop | Get-NetFirewallSecurityFilter -ErrorAction Stop | Where-Object {$_.OverrideBlockRules -eq $true})
 if($bypass.Count -gt 0){throw 'AUTHENTICATED_FIREWALL_BYPASS_RULE_PRESENT'}
-$rules=@();$child=$null;$process=$null
+$rules=@();$child=$null
 function HashFile([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
 try{
   foreach($direction in 'Outbound','Inbound'){
@@ -127,15 +144,23 @@ try{
   $statePin=''
   foreach($mode in 'baseline','candidate'){
     $child=[Ps5RunnerIsolation]::StartSingleProcess($dotnet,(Join-Path $work $mode),$harness,$mode)
-    $process=[Diagnostics.Process]::GetProcessById($child.Pid)
-    if(!$process.WaitForExit(60000)){throw 'UI_QA_TIMEOUT'}
+    $exitCode=[Ps5RunnerIsolation]::WaitForExitCode($child,60000)
+    Write-Host ("UI_NATIVE_EXIT_CODE="+$mode+":"+[string]$exitCode)
     $path=Join-Path $work ($mode+'-ui.json')
     if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw 'UI_RECEIPT_MISSING'}
     $report=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
-    if($process.ExitCode -ne 0){
+    $failure=$report.PSObject.Properties['failure']
+    if($exitCode -ne 0){
       # Only harness-generated fixed failure identifier is accepted, not arbitrary source details.
-      if($report.failure -match '^[A-Za-z0-9_]{1,100}$'){Write-Host ('UI_GATE_FAILED='+$report.failure)}
+      if($null -ne $failure -and $failure.Value -is [string] -and $failure.Value -cmatch '^[A-Za-z0-9_]{1,100}$'){Write-Host ('UI_GATE_FAILED='+$failure.Value)}
+      else{Write-Host 'UI_NONZERO_EXIT_WITHOUT_FIXED_FAILURE_RECEIPT'}
       throw 'ACTUAL_ORIGINAL_UI_TEST_FAILED'
+    }
+    $receiptMode=$report.PSObject.Properties['mode']
+    if($null -ne $failure -or $null -eq $receiptMode -or $receiptMode.Value -isnot [string] -or $receiptMode.Value -cne $mode){throw 'UI_RECEIPT_MODE_OR_FAILURE_INVALID'}
+    foreach($key in @('actual_mainform','actual_general_settings_button','existing_library_graphics_addons_navigation','existing_language_and_update_controls','normal_close','game_launch','updater_launch','source_or_values_emitted','diagnostic_button','diagnostic_dialog_fixture_tests','clipboard_tested')){
+      $prop=$report.PSObject.Properties[$key]
+      if($null -eq $prop -or $prop.Value -isnot [bool]){throw 'UI_RECEIPT_BOOLEAN_REQUIRED'}
     }
     if(!$report.actual_mainform -or !$report.actual_general_settings_button -or !$report.existing_library_graphics_addons_navigation -or !$report.existing_language_and_update_controls -or !$report.normal_close -or $report.game_launch -or $report.updater_launch -or $report.source_or_values_emitted){throw 'UI_RECEIPT_INVALID'}
     if($mode -ceq 'baseline'){
@@ -151,13 +176,12 @@ try{
     }
     foreach($p in $canaries){if((HashFile $p) -cne $pins[$p]){throw 'SYNTHETIC_CANARY_CHANGED'}}
     if((HashFile (Join-Path $work 'baseline\PS5-Windows-Hub.dll')) -cne $basePin -or (HashFile (Join-Path $work 'candidate\PS5-Windows-Hub.dll')) -cne $candidatePin){throw 'COMPILED_DLL_CHANGED'}
-    [void][Ps5RunnerIsolation]::CloseHandle($child.Job);$child=$null;$process.Dispose();$process=$null
+    [Ps5RunnerIsolation]::CloseChild($child);$child=$null
   }
   Write-Host 'ORIGINAL_SOURCE_PORT_BASELINE_AND_CANDIDATE_UI_PASS_4_CANARIES_STATE_EXACT_NO_ENGINE_NO_UPDATER_NO_RELEASE'
 }
 finally{
-  if($null -ne $child){[void][Ps5RunnerIsolation]::CloseHandle($child.Job)}
-  if($null -ne $process){$process.Dispose()}
+  if($null -ne $child){[Ps5RunnerIsolation]::CloseChild($child)}
   foreach($ruleName in $rules){Remove-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue}
   # Remove only roots successfully created by this invocation, after exact physical-tree checks.
   if($createdData){Remove-ExactlyOwnedTree $data $localParent 'PS5WindowsHub'}
