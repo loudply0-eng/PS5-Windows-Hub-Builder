@@ -26,12 +26,14 @@ internal sealed class MainForm : Form
     private bool conversionInProgress;
     private int updateCheckInProgress;
     private Process? kytyProcess;
-    private static readonly bool EnableSecureUpdates = true; // Do not change until release signing and end-to-end update tests are complete.
+    private static readonly bool EnableSecureUpdates = false; // Isolated diagnostic preview: never contact or activate the original update feed.
+    private readonly string? settingsPath;
     private string Relinker => Path.Combine(AppContext.BaseDirectory, "relinker.exe");
 
-    public MainForm()
+    public MainForm(string? isolatedSettingsPath = null, DiagnosticsSettingsPanel? diagnosticsPanel = null)
     {
-        Text = "PS5 WINDOWS HUB";
+        settingsPath = isolatedSettingsPath;
+        Text = "PS5 WINDOWS HUB | تشخيص - نسخة اختبار مستقلة";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(860, 650);
         Size = new Size(1060, 760);
@@ -65,6 +67,7 @@ internal sealed class MainForm : Form
         var tabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10F), RightToLeft = RightToLeft.Yes, RightToLeftLayout = true };
         tabs.TabPages.Add(BuildKytyTab());
         tabs.TabPages.Add(BuildRelinkerTab());
+        tabs.TabPages.Add(BuildSettingsTab(diagnosticsPanel ?? new DiagnosticsSettingsPanel()));
         root.Controls.Add(tabs, 0, 2);
 
         status.Dock = DockStyle.Fill;
@@ -84,7 +87,7 @@ internal sealed class MainForm : Form
             + "يمكن اختيار مجلد محرك خارجي من زر الاستعراض؛ لا تتضمن الحزمة الألعاب أو ملفات نظام PS5.\r\n"
             + "توافق تشغيل الألعاب يعتمد على إصدار المحرك واللعبة؛ أداة AnyPS5 relinker منفصلة وتجريبية.\r\n";
         root.Controls.Add(log, 0, 4);
-        var savedSettings = HubSettingsStore.Load();
+        var savedSettings = HubSettingsStore.Load(settingsPath);
         var savedEngineDirectory = savedSettings.KytyDirectory;
         var savedEngineIsValid = false;
         if (!string.IsNullOrWhiteSpace(savedEngineDirectory))
@@ -128,6 +131,14 @@ internal sealed class MainForm : Form
             kytyProcess?.Dispose();
             kytyProcess = null;
         };
+    }
+
+    private TabPage BuildSettingsTab(DiagnosticsSettingsPanel panel)
+    {
+        var page = new TabPage("الإعدادات") { Name = "SettingsPage", BackColor = BackColor, ForeColor = ForeColor, Padding = new Padding(6) };
+        panel.Dock = DockStyle.Fill;
+        page.Controls.Add(panel);
+        return page;
     }
 
     private TabPage BuildKytyTab()
@@ -445,6 +456,7 @@ internal sealed class MainForm : Form
 
     private async Task CheckForUpdatesAsync(bool automatic = false)
     {
+        if (!EnableSecureUpdates) return; // Deny the stable update path even if called directly in this preview.
         if (Interlocked.Exchange(ref updateCheckInProgress, 1) != 0) return;
         update.Enabled = false;
         try
@@ -567,7 +579,7 @@ internal sealed class MainForm : Form
                 GameInput = gameInput.Text,
                 RelinkerInput = input.Text,
                 RelinkerOutput = output.Text
-            });
+            }, settingsPath);
         }
         catch (Exception ex)
         {
