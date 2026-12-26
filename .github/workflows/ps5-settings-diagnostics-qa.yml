@@ -1,7 +1,7 @@
 name: PS5 Settings diagnostics Sandbox preview
 on:
   push:
-    branches: [qa/ps5-game-log-settings-sandbox-20261226]
+    branches: [qa/ps5-professional-design-sandbox-20261226]
 permissions:
   contents: read
 jobs:
@@ -32,7 +32,7 @@ jobs:
           $output = & dotnet $assembly --diagnostics-qa
           if ($LASTEXITCODE -ne 0) { throw 'Diagnostics QA failed.' }
           $output | Write-Host
-          if ($output -notcontains 'PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=55') { throw 'Expected assertions not proven.' }
+          if ($output -notcontains 'PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=64') { throw 'Expected assertions not proven.' }
           if ($output -notcontains 'NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION') { throw 'Completion marker absent.' }
       - name: Stage only four files from the tested build
         shell: pwsh
@@ -55,7 +55,7 @@ jobs:
       - name: Upload short-lived public source QA preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ps5-game-log-settings-sandbox-preview
+          name: ps5-professional-design-sandbox-preview
           path: preview-stage
           retention-days: 1
           if-no-files-found: error
