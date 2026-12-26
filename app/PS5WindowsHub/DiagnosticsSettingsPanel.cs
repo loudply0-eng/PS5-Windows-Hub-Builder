@@ -414,6 +414,76 @@ internal static class DiagnosticsSettingsQa
                     "test feed rejects rollback");
                 Require(fullForm.DiagnosticPreviewSafe && SandboxRuntimeConfig.Parse(Array.Empty<string>()) is null,
                     "production updater still disabled; no runtime by default");
+
+                // Existing generic opaque tests use invented fields, never original values.
+                assertions += HubStateOpaquePreflightQa.RunSynthetic();
+                var observedTypesFixture=new Dictionary<string,object>(StringComparer.Ordinal)
+                {
+                    ["EngineMode"]=0,["Fullscreen"]=false,["GuestLog"]=false,["HubEveryVblank"]=false,
+                    ["IntelCompatibility"]=false,["KytyDirectory"]="synthetic-only",["LastSelectedGame"]="",
+                    ["LibraryGames"]=Array.Empty<object>(),["Profiles"]=Array.Empty<object>(),["RefreshRate"]=0,
+                    ["RelaxedShaders"]=false,["ScanRoots"]=Array.Empty<object>(),["SchemaVersion"]=0,
+                    ["ShaderCache"]=false,["ShaderValidation"]=false,["ShowFpsOverlay"]=false,
+                    ["SystemLanguage"]=0,["VulkanValidation"]=false
+                };
+                byte[] StateBytes(Dictionary<string,object> d)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(d);
+                string StateSha(byte[] b)=>Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant();
+                var fresh=StateBytes(observedTypesFixture);
+                var freshCopy=fresh.ToArray();
+                var measured=Original016MeasuredShape.Check(HubStateOpaquePreflight.Inspect(fresh));
+                Require(measured.KnownFieldsMatch && measured.RequiredFieldsMatched==18 && measured.MatchesFreshObservedShape
+                    && !measured.CollectionElementSchemaKnown && !measured.MigrationProven,"exact 18 observed field names/types using invented values only");
+                var missingFixture=new Dictionary<string,object>(observedTypesFixture);
+                missingFixture.Remove("EngineMode");
+                var absent=Original016MeasuredShape.Check(HubStateOpaquePreflight.Inspect(StateBytes(missingFixture)));
+                Require(!absent.KnownFieldsMatch && absent.Missing.SequenceEqual(new[]{"EngineMode"}),"required observed field missing rejected");
+                var wrongFixture=new Dictionary<string,object>(observedTypesFixture) {["SchemaVersion"]="invented-wrong-type"};
+                var wrongShape=Original016MeasuredShape.Check(HubStateOpaquePreflight.Inspect(StateBytes(wrongFixture)));
+                Require(!wrongShape.KnownFieldsMatch && wrongShape.WrongType.SequenceEqual(new[]{"SchemaVersion"}),"wrong type of observed field rejected");
+                var unknownFixture=new Dictionary<string,object>(observedTypesFixture) {
+                    ["FutureUnknown"]="UnknownValueMarkerABC",
+                    ["Profiles"]=new object[]{new Dictionary<string,object>{{"FutureField",true}}}
+                };
+                var unknownBytes=StateBytes(unknownFixture);
+                var unknownShape=Original016MeasuredShape.Check(HubStateOpaquePreflight.Inspect(unknownBytes));
+                Require(unknownShape.KnownFieldsMatch && !unknownShape.MatchesFreshObservedShape &&
+                    unknownShape.UnreviewedShapes.Any(x=>x.Path=="$.FutureUnknown") &&
+                    unknownShape.UnreviewedShapes.Any(x=>x.Path=="$.Profiles[].FutureField"),
+                    "additional fields/array item schema explicitly unreviewed instead of inventing mappings");
+                Require(HubStateOpaquePreflight.CheckOpaquePreservation(unknownBytes,unknownBytes.ToArray(),StateSha(unknownBytes)).BytePreserved,
+                    "unknown extra fields and item bytes preserved exactly");
+                var alteredUnknown=StateBytes(new Dictionary<string,object>(unknownFixture) {["FutureUnknown"]="different"});
+                Require(!HubStateOpaquePreflight.CheckOpaquePreservation(unknownBytes,alteredUnknown,StateSha(unknownBytes)).BytePreserved,
+                    "changing unreviewed field must fail preservation");
+                var statePage=fullForm.Controls.Find("HubStateCompatibilityPage",true).OfType<HubStateCompatibilityPage>().Single();
+                fullForm.SelectPreviewView("State");
+                Require(fullForm.SelectedPreviewView=="State" && !statePage.GuestCheckEnabled,"actual full QA state page, real path access disabled in CI");
+                var preflight=statePage.RunSyntheticComparison(fresh,freshCopy,StateSha(fresh));
+                Require(preflight.MeasuredPreflightPass && !preflight.MigrationProven && statePage.CopyEnabled &&
+                    statePage.ReportText.Contains("18/18") && statePage.ReportText.Contains("توافق الترقية غير مثبت"),
+                    "actual read-only UI reports strict observed shape and byte preservation without upgrade claim");
+                var unknownPage=statePage.RunSyntheticComparison(unknownBytes,unknownBytes.ToArray(),StateSha(unknownBytes));
+                Require(unknownPage.MeasuredPreflightPass && !unknownPage.BaselineShape.MatchesFreshObservedShape &&
+                    !statePage.ReportText.Contains("UnknownValueMarkerABC"),"actual UI retains unknown bytes, reports no values");
+                var alteredPage=statePage.RunSyntheticComparison(fresh,StateBytes(wrongFixture),StateSha(fresh));
+                Require(!alteredPage.MeasuredPreflightPass && !alteredPage.MigrationProven && fresh.SequenceEqual(freshCopy),
+                    "actual UI rejects changed/type-wrong shadow and original input unchanged");
+                foreach(var size in new[]{fullForm.MinimumSize,new Size(1060,760),new Size(1440,900)})
+                {
+                    fullForm.Size=size;
+                    void NativeLayout(Control c){_=c.Handle;c.PerformLayout();foreach(Control ch in c.Controls)NativeLayout(ch);}
+                    NativeLayout(fullForm);NativeLayout(fullForm);
+                    var stateReport=statePage.Controls.Find("StateCompatibilityReport",true).OfType<TextBox>().Single();
+                    var stateTitle=statePage.Controls.Find("StateCompatibilitySubtitle",true).OfType<Label>().Single();
+                    var stateButton=statePage.Controls.Find("CheckStateShadow",true).OfType<Button>().Single();
+                    var titleSize=TextRenderer.MeasureText(stateTitle.Text,stateTitle.Font,new Size(Math.Max(1,stateTitle.ClientSize.Width),int.MaxValue),
+                        TextFormatFlags.WordBreak|TextFormatFlags.RightToLeft|TextFormatFlags.NoPrefix);
+                    Require(stateReport.Height>=90 && stateButton.Height>=40 && titleSize.Height<=stateTitle.ClientSize.Height,
+                        "state compatibility actual UI layout fits "+size);
+                    Console.WriteLine("STATE_COMPATIBILITY_LAYOUT="+size+" REPORT="+stateReport.Height+" BUTTON="+stateButton.Height);
+                }
+                Console.WriteLine("ORIGINAL016_OBSERVED_SHAPE_FIELDS=18_UNKNOWN_COLLECTION_ELEMENTS_NOT_MAPPED");
+                Console.WriteLine("OPAQUE_SYNTHETIC_SHADOW_NO_ORIGINAL_DATA_WRITE_NO_UPGRADE");
             }
             finally
             {
