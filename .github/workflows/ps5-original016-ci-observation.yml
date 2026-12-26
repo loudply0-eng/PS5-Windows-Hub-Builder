@@ -1,0 +1,260 @@
+name: PS5 official 0.1.6 isolated runner baseline observation
+on:
+  push:
+    branches: [qa/ps5-original016-ci-observation-20261226]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.actor == 'loudply0-eng'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Authenticate official public update, isolate exact process, observe synthetic-only original startup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:USERNAME -ine 'runneradmin') { throw 'NOT_VERIFIED_DISPOSABLE_GITHUB_HOSTED_WINDOWS' }
+          $base='https://updates.mahmoudaljuorany.store/ps5-windows/stable/'
+          $asset='PS5-Windows-Hub-0.1.6.zip'
+          $pins=@{
+            'manifest.json'=@{bytes=379;sha='bb820902c17802b5373c2dbd91cb3f4a923330d180de891b1d1fe8cf9caf02d0'}
+            'manifest.sig.base64'=@{bytes=96;sha='0871569c9ac977c55e412d2ba5ac6f8321a5a975b32b858bfd707008d90d3e58'}
+            'PS5-Windows-Hub-0.1.6.zip'=@{bytes=85097689;sha='4dfe10e04c87ee96e613df3c691ed57269547e2f6b2f5289a6a56a88474de22c'}
+          }
+          $members=@{
+            'PS5-Windows-Hub.exe'=@{bytes=162698240;sha='b15efd0d5b8f0aee5bda2a2be97da01b07f57559d2546fcb218fabfc6a47a0eb'}
+            'PS5-Windows-Hub.dll'=@{bytes=252416;sha='31d5c08ade1fee27937cb73a80e9a3a2bdb0f4c74ecac289aa0a63aab41fced1'}
+          }
+          $work=Join-Path $env:RUNNER_TEMP ('PS5-original016-observe-'+[guid]::NewGuid().ToString('N'))
+          $data=Join-Path $env:LOCALAPPDATA 'PS5WindowsHub'
+          $logs=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'PS5 Hub Logs'
+          if (Test-Path -LiteralPath $data) { throw 'ORIGINAL_DATA_ROOT_ALREADY_EXISTS' }
+          if (Test-Path -LiteralPath $logs) { throw 'ORIGINAL_DESKTOP_LOG_ROOT_ALREADY_EXISTS' }
+          New-Item -ItemType Directory -Path $work | Out-Null
+          function Pin($file,$pin) {
+            $item=Get-Item -LiteralPath $file
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -ne $pin.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin.sha) { throw 'PIN_OR_FILE_TYPE_MISMATCH' }
+          }
+          function FetchExact($url,$name) {
+            $dest=Join-Path $work $name
+            # Public HTTPS only; do not follow redirects or fetch any updater/helper/game.
+            $code=& curl.exe --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 100 --max-redirs 0 --output $dest --write-out '%{http_code}' $url
+            if ($LASTEXITCODE -ne 0 -or $code -cne '200') { throw 'PUBLIC_FETCH_FAILED' }
+            Pin $dest $pins[$name]
+            Write-Host "PIN_OK=$name BYTES=$($pins[$name].bytes) SHA256=$($pins[$name].sha)"
+          }
+          FetchExact ($base+'manifest.json') 'manifest.json'
+          FetchExact ($base+'manifest.sig.base64') 'manifest.sig.base64'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Security.Cryptography;
+          using System.Runtime.InteropServices;
+          using System.ComponentModel;
+          using System.Text;
+          public static class Ps5RunnerIsolation {
+            public static bool Verify(byte[] content, byte[] signature, byte[] spki) {
+              using(var e=ECDsa.Create()) {
+                e.ImportSubjectPublicKeyInfo(spki,out int n);
+                return n==spki.Length && e.KeySize==256 && e.VerifyData(content,signature,HashAlgorithmName.SHA256,DSASignatureFormat.Rfc3279DerSequence);
+              }
+            }
+            [StructLayout(LayoutKind.Sequential)] struct BasicLimit {
+              public long PerProcessUserTimeLimit,PerJobUserTimeLimit;
+              public uint LimitFlags;
+              public UIntPtr MinimumWorkingSetSize,MaximumWorkingSetSize;
+              public uint ActiveProcessLimit;
+              public UIntPtr Affinity;
+              public uint PriorityClass,SchedulingClass;
+            }
+            [StructLayout(LayoutKind.Sequential)] struct IoCounters { public ulong ReadOperationCount,WriteOperationCount,OtherOperationCount,ReadTransferCount,WriteTransferCount,OtherTransferCount; }
+            [StructLayout(LayoutKind.Sequential)] struct ExtendedLimit {
+              public BasicLimit BasicLimitInformation; public IoCounters IoInfo;
+              public UIntPtr ProcessMemoryLimit,JobMemoryLimit,PeakProcessMemoryUsed,PeakJobMemoryUsed;
+            }
+            [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct Startup {
+              public uint cb;public string lpReserved,lpDesktop,lpTitle;public uint dwX,dwY,dwXSize,dwYSize,dwXCountChars,dwYCountChars,dwFillAttribute,dwFlags;
+              public ushort wShowWindow,cbReserved2;public IntPtr lpReserved2,hStdInput,hStdOutput,hStdError;
+            }
+            [StructLayout(LayoutKind.Sequential)] struct ProcessInfo {public IntPtr hProcess,hThread;public uint dwProcessId,dwThreadId;}
+            [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateJobObject(IntPtr attrs,string name);
+            [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(IntPtr job,int kind,IntPtr data,uint len);
+            [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
+            [DllImport("kernel32.dll",SetLastError=true)] static extern bool IsProcessInJob(IntPtr process,IntPtr job,out bool result);
+            [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool CreateProcess(string app,StringBuilder cmd,IntPtr pAttrs,IntPtr tAttrs,bool inherit,uint flags,IntPtr env,string cwd,ref Startup si,out ProcessInfo pi);
+            [DllImport("kernel32.dll",SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
+            [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateProcess(IntPtr process,uint code);
+            [DllImport("kernel32.dll",SetLastError=true)] public static extern bool CloseHandle(IntPtr handle);
+            public sealed class Child {
+              public int Pid; public IntPtr Job;
+            }
+            public static Child StartSingleProcess(string app,string cwd) {
+              IntPtr job=CreateJobObject(IntPtr.Zero,null);
+              if(job==IntPtr.Zero) throw new Win32Exception();
+              IntPtr data=IntPtr.Zero; IntPtr environment=IntPtr.Zero;
+              ProcessInfo pi=default;
+              bool started=false;
+              try {
+                var limits=new ExtendedLimit();limits.BasicLimitInformation.LimitFlags=0x2008;limits.BasicLimitInformation.ActiveProcessLimit=1;
+                int size=Marshal.SizeOf<ExtendedLimit>();data=Marshal.AllocHGlobal(size);Marshal.StructureToPtr(limits,data,false);
+                if(!SetInformationJobObject(job,9,data,(uint)size)) throw new Win32Exception();
+                var si=new Startup();si.cb=(uint)Marshal.SizeOf<Startup>();
+                var names=new[]{"APPDATA","COMPUTERNAME","ComSpec","HOMEDRIVE","HOMEPATH","LOCALAPPDATA","NUMBER_OF_PROCESSORS","OS","Path","PROCESSOR_ARCHITECTURE","PROCESSOR_IDENTIFIER","ProgramData","ProgramFiles","ProgramFiles(x86)","PUBLIC","SystemDrive","SystemRoot","TEMP","TMP","USERDOMAIN","USERNAME","USERPROFILE","windir"};
+                Array.Sort(names,StringComparer.OrdinalIgnoreCase);
+                var envText=new StringBuilder();
+                foreach(var name in names) {
+                  string value;
+                  if(name=="Path"){string sys=Environment.GetEnvironmentVariable("SystemRoot");value=sys+"\\System32;"+sys;}
+                  else value=Environment.GetEnvironmentVariable(name);
+                  if(!String.IsNullOrEmpty(value))envText.Append(name).Append('=').Append(value).Append('\0');
+                }
+                envText.Append('\0');
+                environment=Marshal.StringToHGlobalUni(envText.ToString());
+                if(!CreateProcess(app,new StringBuilder("\""+app+"\""),IntPtr.Zero,IntPtr.Zero,false,0x404,environment,cwd,ref si,out pi)) throw new Win32Exception();
+                if(!AssignProcessToJobObject(job,pi.hProcess)) throw new Win32Exception();
+                if(!IsProcessInJob(pi.hProcess,job,out bool inJob)||!inJob) throw new InvalidOperationException("Process not isolated in single-process job");
+                if(ResumeThread(pi.hThread)==uint.MaxValue) throw new Win32Exception();
+                started=true;
+                return new Child{Pid=(int)pi.dwProcessId,Job=job};
+              } finally {
+                if(!started){if(pi.hProcess!=IntPtr.Zero)TerminateProcess(pi.hProcess,1);CloseHandle(job);}
+                if(pi.hThread!=IntPtr.Zero)CloseHandle(pi.hThread);
+                if(pi.hProcess!=IntPtr.Zero)CloseHandle(pi.hProcess);
+                if(data!=IntPtr.Zero)Marshal.FreeHGlobal(data);
+                if(environment!=IntPtr.Zero)Marshal.FreeHGlobal(environment);
+              }
+            }
+          }
+          '@
+          $spki=[Convert]::FromBase64String('MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEijzMLeIFygR8rMMlITN1rfCHTncbjih/+N4uWikQG4y2v+XPS8iuh5w+STGLKG0zBw8oiZw2GwH7cyh/sdRajg==')
+          $spkiSha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($spki)).ToLowerInvariant()
+          if($spkiSha -cne '773d9d46e3f8904cacdf4b4bcf0ac415db529c2dc11d1b827cc3ca1edb2bca6d'){throw 'PUBLIC_ANCHOR_PIN_MISMATCH'}
+          $mb=[IO.File]::ReadAllBytes((Join-Path $work 'manifest.json'))
+          $sig=[Convert]::FromBase64String([IO.File]::ReadAllText((Join-Path $work 'manifest.sig.base64')).Trim())
+          if(-not [Ps5RunnerIsolation]::Verify($mb,$sig,$spki)){throw 'ORIGINAL_SIGNATURE_INVALID'}
+          $manifest=[Text.Encoding]::UTF8.GetString($mb)|ConvertFrom-Json
+          $uri=$base+'releases/v0.1.6/'+$asset
+          if ($manifest.version -cne '0.1.6' -or $manifest.minimum_supported_version -cne '0.1.5' -or $manifest.asset_name -cne $asset -or $manifest.asset_url -cne $uri -or $manifest.size_bytes -ne $pins[$asset].bytes -or $manifest.sha256 -cne $pins[$asset].sha -or $manifest.release_notes -cne 'Version metadata only. No feature or engine changes.') {throw 'ORIGINAL_MANIFEST_CONTRACT_MISMATCH'}
+          Write-Host 'ORIGINAL_PUBLIC_SIGNATURE_VERIFIED'
+          FetchExact $uri $asset
+          $app=Join-Path $work 'Original016'; New-Item -ItemType Directory -Path $app|Out-Null
+          $zip=[IO.Compression.ZipFile]::OpenRead((Join-Path $work $asset))
+          try{
+            if($zip.Entries.Count -ne 2){throw 'WRONG_ZIP_MEMBER_COUNT'}
+            $seen=@{}
+            foreach($entry in $zip.Entries){
+              if(-not($members.Keys -ccontains $entry.FullName) -or $seen.ContainsKey($entry.FullName)){throw 'UNEXPECTED_ZIP_MEMBER'}
+              $seen[$entry.FullName]=$true
+              $kind=([uint32]($entry.ExternalAttributes -band 0xffffffffL) -shr 16) -band 0xf000
+              if(($entry.ExternalAttributes -band 0x400) -ne 0 -or $kind -notin @(0,0x8000) -or $entry.Length -ne $members[$entry.FullName].bytes){throw 'UNSAFE_ZIP_MEMBER'}
+              $dest=Join-Path $app $entry.FullName
+              $a=$entry.Open()
+              try{$b=[IO.File]::Open($dest,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None);try{$a.CopyTo($b)}finally{$b.Dispose()}}finally{$a.Dispose()}
+              Pin $dest $members[$entry.FullName]
+              Write-Host "ORIGINAL_MEMBER_VERIFIED=$($entry.FullName) SHA256=$($members[$entry.FullName].sha)"
+            }
+          }finally{$zip.Dispose()}
+          $exe=Join-Path $app 'PS5-Windows-Hub.exe'
+          $asm=[Reflection.AssemblyName]::GetAssemblyName((Join-Path $app 'PS5-Windows-Hub.dll'))
+          if($asm.Version.ToString(3) -cne '0.1.6'){throw 'ASSEMBLY_VERSION_MISMATCH'}
+          if((Get-ChildItem -LiteralPath $app -File).Count -ne 2){throw 'EXTRA_RUNTIME_OR_HELPER_FILE'}
+          Write-Host "ORIGINAL_ASSEMBLY=$($asm.FullName)"
+          # Fail closed: active firewall must be enabled for every active profile, and exact program-specific block rules must appear in ActiveStore.
+          $profiles=@(Get-NetConnectionProfile -ErrorAction Stop)
+          if($profiles.Count -eq 0){throw 'ACTIVE_FIREWALL_PROFILE_UNKNOWN'}
+          $activeNames=@($profiles|ForEach-Object { if($_.NetworkCategory -eq 'DomainAuthenticated'){'Domain'}else{$_.NetworkCategory.ToString()} }|Sort-Object -Unique)
+          foreach($name in $activeNames){
+            $fp=Get-NetFirewallProfile -PolicyStore ActiveStore -Name $name -ErrorAction Stop
+            if($fp.Enabled.ToString() -cne 'True'){throw "FIREWALL_ACTIVE_PROFILE_DISABLED:$name"}
+          }
+          $bypass=@(Get-NetFirewallRule -PolicyStore ActiveStore -Enabled True -Action Allow -ErrorAction Stop | Get-NetFirewallSecurityFilter -ErrorAction Stop | Where-Object {$_.OverrideBlockRules -eq $true})
+          if($bypass.Count -gt 0){throw 'AUTHENTICATED_FIREWALL_BYPASS_RULE_PRESENT'}
+          $rules=@();$child=$null;$process=$null
+          try{
+            foreach($direction in @('Outbound','Inbound')){
+              $name='PS5-QA-CI-BLOCK-'+$direction+'-'+[guid]::NewGuid().ToString('N')
+              New-NetFirewallRule -Name $name -DisplayName $name -Direction $direction -Program $exe -Action Block -Profile Any -Enabled True -ErrorAction Stop|Out-Null
+              $rules+= $name
+              $rule=Get-NetFirewallRule -PolicyStore ActiveStore -Name $name -ErrorAction Stop
+              $filter=$rule|Get-NetFirewallApplicationFilter -ErrorAction Stop
+              if($rule.Enabled.ToString() -cne 'True' -or $rule.Action.ToString() -cne 'Block' -or $rule.Direction.ToString() -cne $direction -or $rule.Profile.ToString() -cne 'Any' -or $filter.Program -ine $exe){throw 'EXACT_ACTIVE_BLOCK_RULE_NOT_VERIFIED'}
+            }
+            Write-Host 'EXACT_APP_INBOUND_OUTBOUND_FIREWALL_BLOCKS_ACTIVE'
+            $roots=@{LocalAppData=$data;Install=$app;DesktopLogs=$logs}
+            $canaries=@(
+              @{root='LocalAppData';path='SyntheticOnly\QA-CANARY-Preferences.txt';text='synthetic preference marker, not actual schema'},
+              @{root='LocalAppData';path='SyntheticOnly\QA-CANARY-Library.txt';text='synthetic library marker, not actual schema'},
+              @{root='Install';path='SyntheticOnly\QA-CANARY-InstallData.txt';text='synthetic install-local marker'},
+              @{root='DesktopLogs';path='QA-CANARY-Logs.txt';text='synthetic log marker'}
+            )
+            foreach($c in $canaries){$p=Join-Path $roots[$c.root] $c.path;[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))|Out-Null;[IO.File]::WriteAllText($p,$c.text,[Text.UTF8Encoding]::new($false))}
+            function Snap{
+              $items=@()
+              foreach($id in ($roots.Keys|Sort-Object)){
+                $r=$roots[$id]
+                if(!(Test-Path -LiteralPath $r)){continue}
+                $stack=[Collections.Generic.Stack[string]]::new();$stack.Push($r)
+                while($stack.Count){
+                  $dir=$stack.Pop()
+                  $rootInfo=Get-Item -LiteralPath $dir -Force
+                  if($rootInfo.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'OBSERVATION_REPARSE_ROOT'}
+                  foreach($item in Get-ChildItem -LiteralPath $dir -Force){
+                    if($item.Name -ieq 'SigningKeys'){throw 'SIGNING_DIRECTORY_DO_NOT_READ'}
+                    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'OBSERVATION_REPARSE_ENTRY'}
+                    $rel=$item.FullName.Substring($r.Length).TrimStart('\').Replace('\','/')
+                    if($item.PSIsContainer){$stack.Push($item.FullName);$items+=@{root=$id;path=$rel;kind='directory'}}
+                    else{
+                      if($item.Length -gt 200MB){throw 'OBSERVATION_FILE_SIZE_LIMIT'}
+                      $items+=@{root=$id;path=$rel;kind='file';bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+                    }
+                    if($items.Count -gt 2000){throw 'OBSERVATION_ITEM_LIMIT'}
+                  }
+                }
+              }
+              return ,@($items|Sort-Object root,path)
+            }
+            $before=Snap
+            # App starts only after exact active firewall and nested Windows Job Object process limit gates. No click or command-line update/game.
+            $child=[Ps5RunnerIsolation]::StartSingleProcess($exe,$app)
+            $process=Get-Process -Id $child.Pid -ErrorAction Stop
+            Write-Host 'ORIGINAL_PROCESS_RESUMED_IN_ACTIVE_PROCESS_LIMIT_1_JOB_NO_CHILDREN'
+            $windowObserved=$false;$title='';$closed=$false
+            for($i=0;$i -lt 20;$i++){
+              Start-Sleep 1;$process.Refresh()
+              if($process.HasExited){break}
+              if($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle){$windowObserved=$true;$title=$process.MainWindowTitle;break}
+            }
+            $uiaNames=@();$uiaAvailable=$false
+            if($windowObserved){
+              try{
+                Add-Type -AssemblyName UIAutomationClient
+                $element=[System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+                if($null -ne $element){
+                  $elems=$element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                  $uiaAvailable=$true
+                  for($i=0;$i -lt [Math]::Min(100,$elems.Count);$i++){
+                    $n=$elems.Item($i).Current.Name
+                    if($n -and $n.Length -le 180){$uiaNames+= $n}
+                  }
+                }
+              }catch{Write-Host 'UI_AUTOMATION_NOT_AVAILABLE_NO_FEATURE_CLAIM'}
+              if(!$process.HasExited){[void]$process.CloseMainWindow();$closed=$process.WaitForExit(15000)}
+            }
+            if($process.HasExited){$closed=$true}
+            $after=Snap
+            $results=@()
+            foreach($i in @($before|Where-Object {$_.kind -eq 'file' -and $_.path -like '*QA-CANARY*'})){
+              $match=@($after|Where-Object {$_.root -ceq $i.root -and $_.path -ceq $i.path -and $_.kind -eq 'file'})
+              $ok=$match.Count -eq 1 -and $match[0].bytes -eq $i.bytes -and $match[0].sha256 -ceq $i.sha256
+              $results+=@{root=$i.root;path=$i.path;preserved=$ok}
+            }
+            foreach($name in $members.Keys){Pin (Join-Path $app $name) $members[$name]}
+            $receipt=@{schema='ps5-original016-hosted-ci-observation-v1';environment='GitHub-hosted Windows CI, NOT Windows Sandbox';original_assembly=$asm.FullName;public_signature_verified=$true;official_zip_sha256=$pins[$asset].sha;active_app_firewall_blocks=$true;single_process_job_active_limit_1=$true;original_window_observed=$windowObserved;window_title=$title;closed_normally=$closed;ui_automation_available=$uiaAvailable;observed_accessibility_names=@($uiaNames|Sort-Object -Unique);before=$before;after=$after;synthetic_canary_results=$results;no_helper_game_or_update_launched=$true;original_schema_proven=$false;upgrade_migration_proven=$false;production_ready=$false}
+            Write-Host ('OBSERVATION_RECEIPT_JSON='+($receipt|ConvertTo-Json -Depth 10 -Compress))
+            if(!$windowObserved -or !$closed -or $results.Count -ne 4 -or @($results|Where-Object {!$_.preserved}).Count -ne 0){throw 'ORIGINAL_OBSERVATION_INCOMPLETE_OR_CANARY_CHANGED'}
+            Write-Host 'CI_ORIGINAL_OBSERVATION_PASS_NOT_SANDBOX_NOT_UPGRADE_NOT_INSTALL'
+          }finally{
+            if($null -ne $child){[void][Ps5RunnerIsolation]::CloseHandle($child.Job)}
+            foreach($ruleName in $rules){Remove-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue}
+          }
