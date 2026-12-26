@@ -10,16 +10,16 @@ internal sealed class MainForm : Form
     private readonly TextBox output = new();
     private readonly TextBox kytyDirectory = new();
     private readonly TextBox gameInput = new();
-    private readonly Button browseInput = new();
-    private readonly Button browseOutput = new();
-    private readonly Button browseKyty = new();
-    private readonly Button browseGameFolder = new();
-    private readonly Button browseGameFile = new();
-    private readonly Button convert = new();
-    private readonly Button launchGame = new();
-    private readonly Button stopGame = new();
-    private readonly Button openKyty = new();
-    private readonly Button update = new();
+    private readonly PreviewReadableButton browseInput = new();
+    private readonly PreviewReadableButton browseOutput = new();
+    private readonly PreviewReadableButton browseKyty = new();
+    private readonly PreviewReadableButton browseGameFolder = new();
+    private readonly PreviewReadableButton browseGameFile = new();
+    private readonly PreviewReadableButton convert = new();
+    private readonly PreviewReadableButton launchGame = new();
+    private readonly PreviewReadableButton stopGame = new();
+    private readonly PreviewReadableButton openKyty = new();
+    private readonly PreviewReadableButton update = new();
     private readonly Label status = new();
     private readonly RichTextBox log = new();
     private readonly System.Windows.Forms.Timer automaticUpdateTimer = new() { Interval = 6 * 60 * 60 * 1000 };
@@ -35,7 +35,8 @@ internal sealed class MainForm : Form
         settingsPath = isolatedSettingsPath;
         Text = "PS5 WINDOWS HUB | تشخيص - نسخة اختبار مستقلة";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(860, 650);
+        MinimumSize = new Size(860, 700);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Size = new Size(1060, 760);
         BackColor = Color.FromArgb(16, 20, 29);
         ForeColor = Color.FromArgb(235, 239, 246);
@@ -43,32 +44,43 @@ internal sealed class MainForm : Form
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
 
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(22), BackColor = BackColor };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(16), BackColor = BackColor };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 148));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
         Controls.Add(root);
 
-        var heading = new Panel { Dock = DockStyle.Fill };
-        heading.Controls.Add(new Label { Text = "PS5 WINDOWS HUB", AutoSize = true, Font = new Font("Segoe UI", 23F, FontStyle.Bold), ForeColor = Color.White, Location = new Point(0, 0) });
-        heading.Controls.Add(new Label { Text = "نسخة اختبار مستقلة | التشخيص فقط — لا محركات أو تحديثات أصلية", AutoSize = true, ForeColor = Color.FromArgb(160, 174, 196), Location = new Point(2, 49) });
+        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            Margin = new Padding(0), BackColor = BackColor };
+        heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 49));
+        heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        heading.Controls.Add(new Label { Name = "PreviewHeading", Text = "PS5 WINDOWS HUB", Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 23F, FontStyle.Bold), ForeColor = Color.White,
+            RightToLeft = RightToLeft.No, TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(0) }, 0, 0);
+        heading.Controls.Add(new Label { Name = "PreviewSubtitle", Text = "نسخة اختبار مستقلة للتشخيص فقط — لا تتضمن محركات أو تحديثات أصلية",
+            Dock = DockStyle.Fill, ForeColor = Color.FromArgb(207, 220, 237), Font = new Font("Segoe UI", 11F),
+            TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(0) }, 0, 1);
         root.Controls.Add(heading, 0, 0);
 
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 6, 0, 0), BackColor = BackColor };
-        var updatesReady = EnableSecureUpdates && !string.IsNullOrWhiteSpace(UpdateTrust.PublicKeyBase64);
-        StyleButton(update, updatesReady ? "التحقق من التحديثات" : "التحديث التلقائي — قيد التجهيز", Color.FromArgb(54, 63, 78), 220);
-        update.Click += async (_, _) => await CheckForUpdatesAsync();
-        update.Enabled = updatesReady;
-        actions.Controls.Add(update);
-        root.Controls.Add(actions, 0, 1);
+        // A status label, not a misleading disabled Update button.
+        update.Enabled = false;
+        var updateNotice = new Label { Name = "PreviewUpdateNotice", Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(39, 51, 70), ForeColor = Color.FromArgb(230, 240, 252),
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight,
+            Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 0, 4),
+            Text = "التحديث الرسمي معطّل هنا — هذه النسخة للاختبار المعزول فقط" };
+        root.Controls.Add(updateNotice, 0, 1);
 
-        var tabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10F), RightToLeft = RightToLeft.Yes, RightToLeftLayout = true };
+        var tabs = new TabControl { Name = "PreviewTabs", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F),
+            RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, SizeMode = TabSizeMode.Fixed,
+            ItemSize = new Size(210, 36), Padding = new Point(12, 6), Margin = new Padding(0) };
         tabs.TabPages.Add(BuildKytyTab());
         tabs.TabPages.Add(BuildRelinkerTab());
         tabs.TabPages.Add(BuildSettingsTab(diagnosticsPanel ?? new DiagnosticsSettingsPanel()));
         root.Controls.Add(tabs, 0, 2);
+        tabs.SelectedIndex = 2;
 
         status.Dock = DockStyle.Fill;
         status.TextAlign = ContentAlignment.MiddleRight;
@@ -80,8 +92,8 @@ internal sealed class MainForm : Form
         log.BackColor = Color.FromArgb(10, 13, 20);
         log.ForeColor = Color.FromArgb(206, 216, 230);
         log.BorderStyle = BorderStyle.FixedSingle;
-        log.Font = new Font("Consolas", 9.5F);
-        log.RightToLeft = RightToLeft.No;
+        log.Font = new Font("Segoe UI", 10F);
+        log.RightToLeft = RightToLeft.Yes;
         log.Text = "PS5 WINDOWS HUB — Diagnostics Preview\r\n"
             + "نسخة معزولة لتجربة الإعدادات والتشخيص فقط.\r\n"
             + "لا تتضمن المحركات أو الألعاب أو ملفات النظام أو مثبت التحديثات الرسمي.\r\n"
