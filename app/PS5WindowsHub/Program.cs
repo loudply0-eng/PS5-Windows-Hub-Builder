@@ -6,9 +6,20 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if QA_STABLE_SHAPE
+        if(args.Length==1 && args[0]=="--qa-package-contract" && StableShapeQa.IsHostedContract())
+        {
+            ApplicationConfiguration.Initialize();
+            return StableShapeQa.RunHostedContract();
+        }
+        // No ordinary-host launch, updater health-check, or user confirmation bypass.
+        if(!StableShapeQa.IsGuestRuntime(args))return 90;
+        ApplicationConfiguration.Initialize();
+#else
         ApplicationConfiguration.Initialize();
         if (args.Length == 1 && string.Equals(args[0], "--diagnostics-qa", StringComparison.Ordinal))
             return DiagnosticsSettingsQa.Run();
+#endif
         var isHealthCheck = args.Length == 1 &&
             string.Equals(args[0], "--health-check", StringComparison.Ordinal);
 
