@@ -73,7 +73,7 @@ internal sealed class MainWindow:Form
 {
     readonly ComboBox app=new(){DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
     readonly TextBox root=new(){ReadOnly=true,Dock=DockStyle.Fill};
-    readonly TextBox report=new(){ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,Font=new Font("Consolas",10f),WordWrap=true};
+    readonly TextBox report=new(){ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,Font=new Font("Segoe UI",11f),WordWrap=true,BackColor=Color.White,ForeColor=Color.FromArgb(28,43,63)};
     readonly Button choose=new(){Text="اختيار مجلد البرنامج",Dock=DockStyle.Fill};
     readonly Button scan=new(){Text="فحص الملفات",Dock=DockStyle.Fill,Enabled=false};
     readonly Button copy=new(){Text="نسخ التقرير",Dock=DockStyle.Fill,Enabled=false};
@@ -85,8 +85,8 @@ internal sealed class MainWindow:Form
         BackColor=Color.FromArgb(240,244,251);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=3,RowCount=5};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,20));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,68));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,50));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,45));
-        var title=new Label{Text="تشخيص ملفات PS5 و Xbox  |  قراءة فقط\nيُقارن بالنسخ الرسمية المعروفة ولا يعدّل ملفاتك.",Dock=DockStyle.Fill,Font=new Font("Segoe UI",14f,FontStyle.Bold),TextAlign=ContentAlignment.MiddleRight};
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,50));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,45));
+        var title=new Label{Text="تشخيص ملفات PS5 و Xbox  |  قراءة فقط\nيُقارن بالنسخ الرسمية المعروفة ولا يعدّل ملفاتك.",Dock=DockStyle.Fill,Font=new Font("Segoe UI",12f,FontStyle.Bold),RightToLeft=RightToLeft.Yes,AutoSize=false,Padding=new Padding(5),TextAlign=ContentAlignment.MiddleRight};
         layout.Controls.Add(title,0,0);layout.SetColumnSpan(title,3);
         app.Items.AddRange(Verify.Baselines.Keys.ToArray());app.SelectedIndex=0;
         layout.Controls.Add(app,0,1);layout.SetColumnSpan(app,3);
