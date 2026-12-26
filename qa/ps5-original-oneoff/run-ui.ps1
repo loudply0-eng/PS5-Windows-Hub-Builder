@@ -144,6 +144,9 @@ try{
       Write-Host 'BASELINE_ACTUAL_GENERAL_SETTINGS_ORIGINAL_CONTROLS_AND_STATE_PASS'
     }else{
       if(!$report.diagnostic_button -or !$report.diagnostic_dialog_fixture_tests -or (HashFile $state) -cne $statePin){throw 'CANDIDATE_UI_OR_STATE_PRESERVATION_FAILED'}
+      if($report.clipboard_tested -and $report.clipboard_reason -ceq 'TWO_SYNTHETIC_REPORTS_EXACT'){Write-Host 'ACTUAL_COPY_BUTTONS_TWO_SYNTHETIC_REPORTS_EXACT'}
+      elseif(!$report.clipboard_tested -and $report.clipboard_reason -cin @('HOSTED_CLIPBOARD_UNAVAILABLE','HOSTED_CLIPBOARD_NOT_EMPTY')){Write-Host ('COPY_BUTTONS_UNVERIFIED='+$report.clipboard_reason)}
+      else{throw 'CLIPBOARD_RECEIPT_INVALID'}
       Write-Host 'CANDIDATE_ACTUAL_SETTINGS_DIAGNOSTICS_BUTTON_AND_TWO_FIXTURE_TABS_PASS'
     }
     foreach($p in $canaries){if((HashFile $p) -cne $pins[$p]){throw 'SYNTHETIC_CANARY_CHANGED'}}
