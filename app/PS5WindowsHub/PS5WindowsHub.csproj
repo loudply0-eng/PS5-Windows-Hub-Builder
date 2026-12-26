@@ -5,9 +5,9 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>PS5-Windows-Hub</AssemblyName>
+    <AssemblyName>PS5-Windows-Hub-DiagnosticsPreview</AssemblyName>
     <RootNamespace>PS5WindowsHub</RootNamespace>
-    <Product>PS5 WINDOWS HUB</Product>
-    <Version>0.1.1</Version>
+    <Product>PS5 WINDOWS HUB diagnostics preview</Product>
+    <Version>0.1.1-preview.1</Version>
   </PropertyGroup>
 </Project>
