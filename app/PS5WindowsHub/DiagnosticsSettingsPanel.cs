@@ -219,6 +219,9 @@ internal static class DiagnosticsSettingsQa
         var bytes = Encoding.UTF8.GetBytes("authenticated-fixture");
         var target = Path.Combine(root, "fixture.exe");
         var settings = Path.Combine(root, "test-settings.json");
+        var logFixture = Path.Combine(root, "fixture.log");
+        var oversized = Path.Combine(root, "oversized.log");
+        var invalidText = Path.Combine(root, "invalid.txt");
         var before = Convert.ToHexString(SHA256.HashData(bytes));
         var item = new DiagnosticFile("fixture.exe", bytes.Length, before.ToLowerInvariant());
         var assertions = 0;
@@ -240,7 +243,7 @@ internal static class DiagnosticsSettingsQa
             using var form = new MainForm(settings, panel);
             form.CreateControl();
             var tab = form.Controls.Find("SettingsPage", true).OfType<TabPage>().Single();
-            Require(tab.Controls.Contains(panel), "actual Settings page contains diagnostics");
+            Require(tab.Controls.Find("DiagnosticsSettingsPanel", true).Single() == panel, "actual Settings page contains diagnostics");
             Require(tab.Text == "الإعدادات", "Arabic Settings caption");
             var previewTabs = (TabControl)tab.Parent!;
             Require(previewTabs.TabPages.Count == 2 && !previewTabs.TabPages.Cast<TabPage>()
@@ -273,6 +276,49 @@ internal static class DiagnosticsSettingsQa
             Require(Path.GetFullPath(HubSettingsStore.SettingsPath).Contains("PS5WindowsHubDiagnosticsPreview", StringComparison.OrdinalIgnoreCase), "preview storage separate");
             Require(form.Text.Contains("نسخة اختبار مستقلة", StringComparison.Ordinal), "preview label");
             Require(form.DiagnosticPreviewSafe, "original update and launch actions disabled");
+            var logPanel = tab.Controls.Find("GameLogSettingsPanel", true).OfType<GameLogSettingsPanel>().Single();
+            var views = tab.Controls.Find("DiagnosticViews", true).OfType<TabControl>().Single();
+            var gameLogView = views.TabPages.Cast<TabPage>().Single(p => p.Name == "GameLogView");
+            Require(views.TabPages.Count == 2 && gameLogView.Text == "تحليل سجل اللعبة" &&
+                gameLogView.Controls.Contains(logPanel), "log analysis integrated inside actual Settings");
+            Require(logPanel.IsReadOnly && !logPanel.CopyEnabled, "log input/report read-only, empty copy disabled");
+            var logText = "Engine started\nVK_ERROR_DEVICE_LOST\nexit code 1\naccess violation\nVulkan initialization failed\n";
+            File.WriteAllText(logFixture, logText);
+            var expectedLogBytes = File.ReadAllBytes(logFixture);
+            var finding = GameLogAnalyzer.Analyze(logText);
+            Require(finding.Category == "GRAPHICS" && finding.Evidence.Count == 2 && finding.Evidence[0].Line == 2 &&
+                finding.Evidence[0].Text == "VK_ERROR_DEVICE_LOST", "first actionable error, exact line, generic exit and later category not mistaken for cause");
+            Require(GameLogAnalyzer.Analyze("exit code 1\naccess violation").Category == "MEMORY", "generic exit not chosen ahead of memory error");
+            Require(GameLogAnalyzer.Analyze("failed to load library").Category == "DEPENDENCY", "dependency category");
+            Require(GameLogAnalyzer.Analyze("unsupported file format").Category == "FORMAT", "format category");
+            Require(GameLogAnalyzer.Analyze("unimplemented syscall").Category == "CAPABILITY", "capability category");
+            Require(GameLogAnalyzer.Analyze("no access violation\nERROR final status\nexit code 1").Category == "UNKNOWN", "negated signal and generic exit remain unknown");
+            Require(GameLogAnalyzer.Analyze("engine start").Evidence.Count == 0, "no invented evidence for clean log");
+            var longLine = "access violation " + new string('a', 500);
+            Require(GameLogAnalyzer.Analyze(longLine).Evidence.Single().Text.Contains("[مقتطع]"), "bounded evidence line");
+            Require(GameLogAnalyzer.Analyze(string.Join("\n", Enumerable.Repeat("access violation", 10))).Evidence.Count == 3, "bounded evidence count");
+            File.WriteAllBytes(oversized, new byte[GameLogAnalyzer.MaximumBytes + 1]);
+            File.WriteAllBytes(invalidText, new byte[] { 0, 1, 2, 3 });
+            bool Rejects(string path)
+            {
+                try { GameLogAnalyzer.AnalyzeFile(path); return false; }
+                catch (InvalidDataException) { return true; }
+            }
+            Require(Rejects(oversized), "oversized file rejected");
+            Require(Rejects(invalidText), "binary/nontext rejected");
+            Require(Rejects(target), "executable extension rejected");
+            Require(Rejects(@"\\example.invalid\share\game.log"), "network path rejected");
+            views.SelectedTab = gameLogView;
+            logPanel.SelectLog(logFixture);
+            var logTask = logPanel.AnalyzeSelectedAsync();
+            limit.Restart();
+            while (!logTask.IsCompleted && limit.Elapsed < TimeSpan.FromSeconds(30))
+            { Application.DoEvents(); Thread.Sleep(10); }
+            Require(logTask.IsCompletedSuccessfully && logTask.GetAwaiter().GetResult()?.Category == "GRAPHICS", "actual Settings log scan completion");
+            Require(logPanel.CopyEnabled && logPanel.ReportText.Contains("VK_ERROR_DEVICE_LOST") &&
+                logPanel.ReportText.Contains("سطر 2:") && logPanel.ReportText.Contains("السبب النهائي غير مثبت"), "localized report with exact evidence and uncertainty");
+            Require(File.ReadAllBytes(logFixture).SequenceEqual(expectedLogBytes), "user-selected synthetic log unchanged");
+            views.SelectedIndex = 0;
             // Exercise the actual nested Settings layout at minimum, regular and large window sizes.
             var sizes = new[] { form.MinimumSize, new Size(1060,760), new Size(1440,900) };
             foreach (var size in sizes)
@@ -311,6 +357,19 @@ internal static class DiagnosticsSettingsQa
                 Require(reportBox.Height >= 90 && ((TabControl)tab.Parent!).ItemSize.Height >= 32,
                     "report and tab header usable at " + size);
                 Console.WriteLine("LAYOUT_SIZE=" + size + " BUTTONS=" + string.Join(",", actionButtons.Select(b=>b.Height)) + " REPORT_HEIGHT=" + reportBox.Height);
+                views.SelectedTab = gameLogView;
+                LayoutTree(form);
+                LayoutTree(form);
+                var logTitle = logPanel.Controls.Find("GameLogTitle", true).OfType<Label>().Single();
+                var logButtons = new[] { "GameLogChoose", "GameLogAnalyze", "GameLogCopy" }
+                    .Select(n => logPanel.Controls.Find(n, true).OfType<Button>().Single()).ToArray();
+                Require(Fits(logTitle) && logButtons.All(b => b.Height >= 36 &&
+                    TextRenderer.MeasureText(b.Text, b.Font, new Size(Math.Max(1,b.ClientSize.Width-10), int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft).Height <= b.ClientSize.Height-6), "log title/actions fit at " + size);
+                var logReport = logPanel.Controls.Find("GameLogReport", true).OfType<TextBox>().Single();
+                Require(logReport.Height >= 90, "log report usable at " + size);
+                Console.WriteLine("LOG_LAYOUT_SIZE=" + size + " BUTTONS=" + string.Join(",", logButtons.Select(b=>b.Height)) + " REPORT_HEIGHT=" + logReport.Height);
+                views.SelectedIndex = 0;
             }
             Console.WriteLine("PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=" + assertions);
             Console.WriteLine("NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION");
@@ -322,6 +381,7 @@ internal static class DiagnosticsSettingsQa
             // Only the two named files explicitly created by this isolated test are removed.
             if (File.Exists(target)) File.Delete(target);
             if (File.Exists(settings)) File.Delete(settings);
+            foreach (var file in new[] { logFixture, oversized, invalidText }) if (File.Exists(file)) File.Delete(file);
             if (Directory.Exists(root) && !Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
         }
     }
