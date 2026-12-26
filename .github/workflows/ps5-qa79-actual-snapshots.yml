@@ -1,0 +1,63 @@
+name: PS5 actual QA79 WinForms snapshots
+on:
+  push:
+    branches: [qa/ps5-full-hub-actual-screenshots-20261226]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  snapshots:
+    if: github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.actor == 'loudply0-eng'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout snapshot harness only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '8.0.x'
+      - name: Retrieve exact original QA79 public CI artifact, no app rebuild
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmd.exe /d /c "gh api repos/loudply0-eng/PS5-Windows-Hub-Builder/actions/artifacts/17891862527/zip > qa79.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'Existing artifact unavailable.' }
+          if ((Get-Item qa79.zip).Length -ne 129633 -or (Get-FileHash qa79.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4f6e444c80b3cf8d1db9c7bfacb380df3a08d16f6a85a94322a79805a1e8f528') { throw 'Exact QA79 artifact pin mismatch.' }
+          Expand-Archive -LiteralPath qa79.zip -DestinationPath exact-qa79
+          $pins = @{
+            'PS5-Windows-Hub-DiagnosticsPreview.deps.json' = 'cdea03048c5c77c185fa1968bfd755f1b196e6659cd4f240ef22ec823f891ada'
+            'PS5-Windows-Hub-DiagnosticsPreview.dll' = '555f5aa25039677e519ee0532061a84786f89cfab6cfc46cba79428e8a1d72d8'
+            'PS5-Windows-Hub-DiagnosticsPreview.exe' = '43ea987594013903026e7098818997002cc23377cd5739973e59416d68a9ab14'
+            'PS5-Windows-Hub-DiagnosticsPreview.runtimeconfig.json' = '73b37384bb001e78db2014d328750eb2990393712fd63cd00c0f41965b3dbe96'
+          }
+          $items = @(Get-ChildItem -LiteralPath exact-qa79 -File)
+          if ($items.Count -ne 4) { throw 'Unexpected extracted artifact.' }
+          foreach ($item in $items) {
+            if (!$pins.ContainsKey($item.Name) -or (Get-FileHash $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pins[$item.Name]) { throw 'QA79 member pin mismatch.' }
+          }
+          Write-Host 'EXACT_COMPILED_QA79_ARTIFACT_17891862527_VERIFIED_NO_APP_REBUILD'
+      - name: Capture actual compiled WinForms control paint with synthetic fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assembly=(Resolve-Path 'exact-qa79/PS5-Windows-Hub-DiagnosticsPreview.dll').Path
+          $out=Join-Path $PWD 'ui-snapshots'
+          $result = & dotnet run --project qa/ActualUiSnapshot/ActualUiSnapshot.csproj -c Release -- $assembly $out
+          if ($LASTEXITCODE -ne 0) { throw 'Actual capture failed.' }
+          $result | Write-Host
+          if ($result -notcontains 'EXACT_QA79_ACTUAL_WINFORMS_CAPTURE_4_PNG_SYNTHETIC_ONLY_NO_GAME_NO_ENGINE_NO_STABLE_UPDATE') { throw 'Actual capture marker absent.' }
+          $files=@(Get-ChildItem -LiteralPath $out -File)
+          if($files.Count -ne 4 -or @($files | Where-Object Extension -ne '.png').Count -ne 0 -or ($files | Measure-Object Length -Sum).Sum -gt 3000000) { throw 'Unexpected capture outputs.' }
+      - name: Upload only PNGs of actual synthetic UI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ps5-qa79-actual-ui-snapshots
+          path: ui-snapshots/*.png
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 9
