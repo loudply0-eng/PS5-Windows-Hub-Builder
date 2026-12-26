@@ -67,9 +67,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $work=Join-Path $env:RUNNER_TEMP 'ps5-original-source-oneoff-20261226'
-          if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
-          if(Test-Path -LiteralPath $work){throw 'RUNNER_CLEANUP_FAILED'}
-          Write-Host 'RUNNER_SOURCE_AND_COMPILED_FILES_REMOVED_NO_ARTIFACT'
+          if(Test-Path -LiteralPath './qa/ps5-original-oneoff/safe-cleanup.ps1' -PathType Leaf){
+            . ./qa/ps5-original-oneoff/safe-cleanup.ps1
+            Remove-RunOwnedWork
+          }elseif(Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'ps5-original-source-oneoff-20261226') -Force -ErrorAction SilentlyContinue){
+            throw 'CLEANUP_GUARD_UNAVAILABLE_WORK_ROOT_EXISTS'
+          }else{Write-Host 'SOURCE_QA_NOT_STARTED_NO_WORK_ROOT'}
 # No artifact, release, signing, production updater, repository credential or private repo checkout.
 # Owner removes only four exclusive temporary environment secret names after this run settles, even if failed/cancelled.
