@@ -53,7 +53,7 @@ internal sealed class MainForm : Form
 
         var heading = new Panel { Dock = DockStyle.Fill };
         heading.Controls.Add(new Label { Text = "PS5 WINDOWS HUB", AutoSize = true, Font = new Font("Segoe UI", 23F, FontStyle.Bold), ForeColor = Color.White, Location = new Point(0, 0) });
-        heading.Controls.Add(new Label { Text = "واجهة تشغيل واختبار ألعاب PS5 عبر محرك KytyPS5 الرسمي", AutoSize = true, ForeColor = Color.FromArgb(160, 174, 196), Location = new Point(2, 49) });
+        heading.Controls.Add(new Label { Text = "نسخة اختبار مستقلة | التشخيص فقط — لا محركات أو تحديثات أصلية", AutoSize = true, ForeColor = Color.FromArgb(160, 174, 196), Location = new Point(2, 49) });
         root.Controls.Add(heading, 0, 0);
 
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 6, 0, 0), BackColor = BackColor };
@@ -82,10 +82,10 @@ internal sealed class MainForm : Form
         log.BorderStyle = BorderStyle.FixedSingle;
         log.Font = new Font("Consolas", 9.5F);
         log.RightToLeft = RightToLeft.No;
-        log.Text = "PS5 WINDOWS HUB — KytyPS5 integration\r\n"
-            + "محرك KytyPS5 الرسمي مضمّن داخل الحزمة ويُكتشف تلقائياً.\r\n"
-            + "يمكن اختيار مجلد محرك خارجي من زر الاستعراض؛ لا تتضمن الحزمة الألعاب أو ملفات نظام PS5.\r\n"
-            + "توافق تشغيل الألعاب يعتمد على إصدار المحرك واللعبة؛ أداة AnyPS5 relinker منفصلة وتجريبية.\r\n";
+        log.Text = "PS5 WINDOWS HUB — Diagnostics Preview\r\n"
+            + "نسخة معزولة لتجربة الإعدادات والتشخيص فقط.\r\n"
+            + "لا تتضمن المحركات أو الألعاب أو ملفات النظام أو مثبت التحديثات الرسمي.\r\n"
+            + "تم تعطيل إجراءات التشغيل والتحويل والتحديث في هذه النسخة.\r\n";
         root.Controls.Add(log, 0, 4);
         var savedSettings = HubSettingsStore.Load(settingsPath);
         var savedEngineDirectory = savedSettings.KytyDirectory;
@@ -111,7 +111,9 @@ internal sealed class MainForm : Form
         input.TextChanged += (_, _) => SaveSettings();
         output.TextChanged += (_, _) => SaveSettings();
         if (!string.Equals(savedEngineDirectory, kytyDirectory.Text, StringComparison.OrdinalIgnoreCase)) SaveSettings();
-        SetStatus("جاهز — الإعدادات والمسارات تُحفظ محلياً تلقائياً.");
+        foreach (var control in new Control[] { launchGame, stopGame, openKyty, convert, browseInput, browseOutput, browseKyty, browseGameFolder, browseGameFile }) control.Enabled = false;
+        input.ReadOnly = output.ReadOnly = kytyDirectory.ReadOnly = gameInput.ReadOnly = true;
+        SetStatus("جاهز لتجربة التشخيص من الإعدادات فقط.");
 
         Shown += async (_, _) =>
         {
@@ -132,6 +134,8 @@ internal sealed class MainForm : Form
             kytyProcess = null;
         };
     }
+
+    internal bool DiagnosticPreviewSafe => !EnableSecureUpdates && !update.Enabled && !launchGame.Enabled && !convert.Enabled && !openKyty.Enabled && input.ReadOnly && output.ReadOnly && kytyDirectory.ReadOnly && gameInput.ReadOnly;
 
     private TabPage BuildSettingsTab(DiagnosticsSettingsPanel panel)
     {
