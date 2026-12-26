@@ -1,0 +1,36 @@
+name: PS5 Settings diagnostics QA only
+on:
+  push:
+    branches: [qa/ps5-settings-diagnostics-preview-20261226]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.actor == 'loudply0-eng'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact isolated public QA branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup supported .NET 8 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build recovered public launcher with in-Settings diagnostic
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build app/PS5WindowsHub/PS5WindowsHub.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Preview build failed.' }
+      - name: Exercise actual launcher Settings tab and read-only scan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assembly = 'app/PS5WindowsHub/bin/Release/net8.0-windows/PS5-Windows-Hub-DiagnosticsPreview.dll'
+          $output = & dotnet $assembly --diagnostics-qa
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostics QA failed.' }
+          $output | Write-Host
+          if ($output -notcontains 'PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=16') { throw 'Expected assertions not proven.' }
+          if ($output -notcontains 'NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION') { throw 'Completion marker absent.' }
