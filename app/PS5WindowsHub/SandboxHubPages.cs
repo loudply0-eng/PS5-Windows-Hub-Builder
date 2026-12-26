@@ -12,9 +12,10 @@ internal sealed record QaInventory(QaFile[] files);
 
 internal sealed record SandboxRuntimeConfig(string EngineRoot, string InventoryPath, string InventorySha, string GameRoot)
 {
+    internal string? StateShadowPin { get; init; }
     internal static SandboxRuntimeConfig? Parse(string[] args)
     {
-        if (args.Length != 5 || args[0] != "--qa-sandbox" ||
+        if (args.Length is not (5 or 7) || args[0] != "--qa-sandbox" ||
             !string.Equals(Environment.UserName, "WDAGUtilityAccount", StringComparison.OrdinalIgnoreCase)) return null;
         var engine = Path.GetFullPath(args[1]);
         var inventory = Path.GetFullPath(args[2]);
@@ -23,7 +24,13 @@ internal sealed record SandboxRuntimeConfig(string EngineRoot, string InventoryP
             !SandboxRuntimeGuard.Within(@"C:\KytyInput", inventory) ||
             !(SandboxRuntimeGuard.Within(@"C:\Inputs", games) || SandboxRuntimeGuard.Within(@"C:\QAGames", games))) return null;
         if (args[3].Length != 64 || !args[3].All(Uri.IsHexDigit)) return null;
-        return new(engine, inventory, args[3].ToLowerInvariant(), games);
+        string? statePin = null;
+        if (args.Length == 7)
+        {
+            if (args[5] != "--state-shadow-pin" || args[6].Length != 64 || !args[6].All(Uri.IsHexDigit)) return null;
+            statePin = args[6].ToLowerInvariant();
+        }
+        return new(engine, inventory, args[3].ToLowerInvariant(), games) { StateShadowPin = statePin };
     }
 }
 
