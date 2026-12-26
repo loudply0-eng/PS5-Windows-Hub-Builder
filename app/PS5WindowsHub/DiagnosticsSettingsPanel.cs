@@ -247,12 +247,14 @@ internal static class DiagnosticsSettingsQa
             foreach (var size in sizes)
             {
                 form.Size = size;
-                form.PerformLayout();
-                foreach (Control child in form.Controls) child.PerformLayout();
-                ((TabControl)tab.Parent!).PerformLayout();
-                tab.PerformLayout();
-                panel.PerformLayout();
-                foreach (Control child in panel.Controls) child.PerformLayout();
+                void LayoutTree(Control parent)
+                {
+                    _ = parent.Handle; // Create actual native controls without showing the form.
+                    parent.PerformLayout();
+                    foreach (Control child in parent.Controls) LayoutTree(child);
+                }
+                LayoutTree(form);
+                LayoutTree(form);
                 var heading = form.Controls.Find("PreviewHeading", true).OfType<Label>().Single();
                 var subtitle = form.Controls.Find("PreviewSubtitle", true).OfType<Label>().Single();
                 var notice = form.Controls.Find("PreviewUpdateNotice", true).OfType<Label>().Single();
@@ -261,6 +263,12 @@ internal static class DiagnosticsSettingsQa
                     new Size(Math.Max(1, label.ClientSize.Width - label.Padding.Horizontal), int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft | TextFormatFlags.NoPrefix)
                     .Height <= label.ClientSize.Height - label.Padding.Vertical;
+                foreach (var label in new[] { heading, subtitle, notice, title })
+                    Console.WriteLine("LAYOUT_LABEL=" + label.Name + " SIZE=" + label.ClientSize + " PREFERRED=" +
+                        TextRenderer.MeasureText(label.Text, label.Font,
+                            new Size(Math.Max(1, label.ClientSize.Width - label.Padding.Horizontal), int.MaxValue),
+                            TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft | TextFormatFlags.NoPrefix)
+                        + " FITS=" + Fits(label));
                 Require(Fits(heading) && Fits(subtitle) && Fits(notice) && Fits(title), "heading/status/diagnostics labels fit " + size);
                 var actionButtons = new[] { "DiagnosticChoose", "DiagnosticScan", "DiagnosticCopy" }
                     .Select(n => panel.Controls.Find(n, true).OfType<Button>().Single()).ToArray();
