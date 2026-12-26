@@ -60,19 +60,32 @@ internal static class HubIntegrityDiagnostics
     }
 }
 
+// WinForms' native disabled rendering can make Arabic captions unreadable on dark backgrounds.
+internal sealed class PreviewReadableButton : Button
+{
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (Enabled) { base.OnPaint(e); return; }
+        e.Graphics.Clear(Color.FromArgb(45, 59, 78));
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle,
+            Color.FromArgb(206, 220, 237), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft | TextFormatFlags.NoPrefix);
+    }
+}
+
 internal sealed class DiagnosticsSettingsPanel : UserControl
 {
     private readonly DiagnosticBaseline baseline;
-    private readonly TextBox folder = new() { Name = "DiagnosticFolder", ReadOnly = true, Dock = DockStyle.Fill };
+    private readonly TextBox folder = new() { Name = "DiagnosticFolder", ReadOnly = true, Dock = DockStyle.Fill, RightToLeft = RightToLeft.No, Font = new Font("Segoe UI", 11F), BackColor = Color.White, ForeColor = Color.FromArgb(28, 43, 63), Margin = new Padding(3), BorderStyle = BorderStyle.FixedSingle };
     private readonly TextBox report = new()
     {
         Name = "DiagnosticReport", ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical,
-        Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10F), WordWrap = true, BackColor = Color.White,
+        Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F), WordWrap = true, BackColor = Color.White,
         ForeColor = Color.FromArgb(28, 43, 63), RightToLeft = RightToLeft.No
     };
-    private readonly Button choose = new() { Name = "DiagnosticChoose", Text = "اختيار مجلد البرنامج", Dock = DockStyle.Fill };
-    private readonly Button scan = new() { Name = "DiagnosticScan", Text = "فحص الملفات", Dock = DockStyle.Fill, Enabled = false };
-    private readonly Button copy = new() { Name = "DiagnosticCopy", Text = "نسخ التقرير", Dock = DockStyle.Fill, Enabled = false };
+    private readonly PreviewReadableButton choose = new() { Name = "DiagnosticChoose", Text = "اختيار مجلد البرنامج", Dock = DockStyle.Fill };
+    private readonly PreviewReadableButton scan = new() { Name = "DiagnosticScan", Text = "فحص الملفات", Dock = DockStyle.Fill, Enabled = false };
+    private readonly PreviewReadableButton copy = new() { Name = "DiagnosticCopy", Text = "نسخ التقرير", Dock = DockStyle.Fill, Enabled = false };
     private bool busy;
 
     internal DiagnosticsSettingsPanel(DiagnosticBaseline? reference = null)
@@ -83,24 +96,40 @@ internal sealed class DiagnosticsSettingsPanel : UserControl
         BackColor = Color.FromArgb(22, 30, 43);
         ForeColor = Color.White;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4,
-            Padding = new Padding(6), BackColor = BackColor };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 19));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 59));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            Padding = new Padding(8), BackColor = BackColor };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         var title = new Label
         {
-            Text = "تشخيص ملفات PS5 | قراءة فقط\nيقارن الملفات بالإصدار الرسمي المعروف " + baseline.Version + " ولا يختبر تشغيل الألعاب.",
+            Name = "DiagnosticTitle", Text = "تشخيص ملفات PS5 | قراءة فقط\nيقارن الملفات بالإصدار الرسمي المعروف " + baseline.Version + " ولا يختبر تشغيل الألعاب.",
             Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F, FontStyle.Bold), ForeColor = Color.White,
-            TextAlign = ContentAlignment.MiddleRight
+            TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(3, 0, 3, 4)
         };
         layout.Controls.Add(title, 0, 0); layout.SetColumnSpan(title, 3);
-        layout.Controls.Add(folder, 0, 1); layout.Controls.Add(choose, 1, 1); layout.Controls.Add(scan, 2, 1);
-        layout.Controls.Add(report, 0, 2); layout.SetColumnSpan(report, 3);
-        layout.Controls.Add(copy, 2, 3); Controls.Add(layout);
+        layout.Controls.Add(folder, 0, 1); layout.SetColumnSpan(folder, 3);
+        foreach (var button in new Button[] { choose, scan, copy })
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = Color.FromArgb(105, 154, 207);
+            button.BackColor = Color.FromArgb(30, 82, 145);
+            button.ForeColor = Color.White;
+            button.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
+            button.RightToLeft = RightToLeft.Yes;
+            button.TextAlign = ContentAlignment.MiddleCenter;
+            button.MinimumSize = new Size(0, 36);
+            button.Margin = new Padding(4);
+            button.Cursor = Cursors.Hand;
+            button.UseVisualStyleBackColor = false;
+        }
+        layout.Controls.Add(choose, 0, 2); layout.Controls.Add(scan, 1, 2); layout.Controls.Add(copy, 2, 2);
+        layout.Controls.Add(report, 0, 3); layout.SetColumnSpan(report, 3);
+        Controls.Add(layout);
         report.Text = "اختر مجلد ملفات الإصدار الأصلي، ثم فحص الملفات. لا رفع للمعلومات أو تعديل للملفات.";
         choose.Click += (_, _) =>
         {
@@ -213,6 +242,37 @@ internal static class DiagnosticsSettingsQa
             Require(Path.GetFullPath(HubSettingsStore.SettingsPath).Contains("PS5WindowsHubDiagnosticsPreview", StringComparison.OrdinalIgnoreCase), "preview storage separate");
             Require(form.Text.Contains("نسخة اختبار مستقلة", StringComparison.Ordinal), "preview label");
             Require(form.DiagnosticPreviewSafe, "original update and launch actions disabled");
+            // Exercise the actual nested Settings layout at minimum, regular and large window sizes.
+            var sizes = new[] { form.MinimumSize, new Size(1060,760), new Size(1440,900) };
+            foreach (var size in sizes)
+            {
+                form.Size = size;
+                form.PerformLayout();
+                foreach (Control child in form.Controls) child.PerformLayout();
+                ((TabControl)tab.Parent!).PerformLayout();
+                tab.PerformLayout();
+                panel.PerformLayout();
+                foreach (Control child in panel.Controls) child.PerformLayout();
+                var heading = form.Controls.Find("PreviewHeading", true).OfType<Label>().Single();
+                var subtitle = form.Controls.Find("PreviewSubtitle", true).OfType<Label>().Single();
+                var notice = form.Controls.Find("PreviewUpdateNotice", true).OfType<Label>().Single();
+                var title = panel.Controls.Find("DiagnosticTitle", true).OfType<Label>().Single();
+                bool Fits(Label label) => TextRenderer.MeasureText(label.Text, label.Font,
+                    new Size(Math.Max(1, label.ClientSize.Width - label.Padding.Horizontal), int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft | TextFormatFlags.NoPrefix)
+                    .Height <= label.ClientSize.Height - label.Padding.Vertical;
+                Require(Fits(heading) && Fits(subtitle) && Fits(notice) && Fits(title), "heading/status/diagnostics labels fit " + size);
+                var actionButtons = new[] { "DiagnosticChoose", "DiagnosticScan", "DiagnosticCopy" }
+                    .Select(n => panel.Controls.Find(n, true).OfType<Button>().Single()).ToArray();
+                Require(actionButtons.All(b => b.Height >= 36 &&
+                    TextRenderer.MeasureText(b.Text, b.Font, new Size(Math.Max(1,b.ClientSize.Width-10), int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft).Height <= b.ClientSize.Height - 6),
+                    "all three action captions fit at " + size);
+                var reportBox = panel.Controls.Find("DiagnosticReport", true).OfType<TextBox>().Single();
+                Require(reportBox.Height >= 90 && ((TabControl)tab.Parent!).ItemSize.Height >= 32,
+                    "report and tab header usable at " + size);
+                Console.WriteLine("LAYOUT_SIZE=" + size + " BUTTONS=" + string.Join(",", actionButtons.Select(b=>b.Height)) + " REPORT_HEIGHT=" + reportBox.Height);
+            }
             Console.WriteLine("PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=" + assertions);
             Console.WriteLine("NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION");
             return 0;
