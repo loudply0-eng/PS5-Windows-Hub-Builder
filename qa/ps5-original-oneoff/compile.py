@@ -1,4 +1,4 @@
-import base64,collections,hashlib,io,json,ntpath,os,pathlib,re,shutil,subprocess,sys,zipfile
+import base64,collections,hashlib,io,json,ntpath,os,pathlib,re,shutil,stat,subprocess,sys,zipfile
 
 # Only the encrypted environment secret step invokes this script. Never emit source/compiler messages.
 SECRET_NAMES=["PS5_QA_20261226_016_SRC_"+x for x in "ABCD"]
@@ -13,6 +13,32 @@ FLAGS=["-nologo","-target:winexe","-langversion:preview","-nullable:annotations"
 def sha(b):return hashlib.sha256(b).hexdigest()
 def fail(code):raise RuntimeError(code)
 def digest(p):return sha(p.read_bytes())
+def physical_dir(p):
+    p=pathlib.Path(p)
+    if not p.is_absolute() or p.resolve(strict=True)!=p:fail("RUNNER_PHYSICAL_PATH_REQUIRED")
+    for d in (p,*p.parents):
+        st=d.lstat()
+        if not stat.S_ISDIR(st.st_mode) or getattr(st,"st_file_attributes",0)&stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            fail("RUNNER_REPARSE_ANCESTOR_REJECTED")
+    return p
+def remove_owned_tree(target,parent,leaf):
+    parent=physical_dir(parent)
+    target=pathlib.Path(target)
+    if target!=parent/leaf or target.name!=leaf or not target.is_absolute():
+        fail("RUNNER_CLEANUP_TARGET_MISMATCH")
+    if not target.exists():return
+    physical_dir(target)
+    # Inspect without following links; fail closed on any linked child.
+    stack=[target]
+    while stack:
+        d=stack.pop()
+        for child in d.iterdir():
+            st=child.lstat()
+            if stat.S_ISLNK(st.st_mode) or getattr(st,"st_file_attributes",0)&stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                fail("RUNNER_CLEANUP_REPARSE_REJECTED")
+            if stat.S_ISDIR(st.st_mode):stack.append(child)
+    shutil.rmtree(target)
+
 def main():
     if os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("GITHUB_REPOSITORY")!="loudply0-eng/PS5-Windows-Hub-Builder" or os.environ.get("GITHUB_REF")!="refs/heads/main":
         fail("RUNNER_SCOPE_REFUSED")
@@ -21,9 +47,12 @@ def main():
     raw=base64.b64decode("".join(chunks),validate=True)
     del chunks
     if len(raw)!=83671 or sha(raw)!=NEST_SHA:fail("SOURCE_ARCHIVE_PIN_MISMATCH")
-    work=pathlib.Path(os.environ["RUNNER_TEMP"])/"ps5-original-source-oneoff-20261226"
+    runner_temp=physical_dir(pathlib.Path(os.environ["RUNNER_TEMP"]))
+    work=runner_temp/"ps5-original-source-oneoff-20261226"
     if work.exists():fail("RUNNER_WORK_ROOT_ALREADY_EXISTS")
-    work.mkdir(); source=work/"source";source.mkdir()
+    work.mkdir()
+    (work/"qa-owned-marker.json").write_text(json.dumps({"run_id":os.environ["GITHUB_RUN_ID"],"run_attempt":os.environ["GITHUB_RUN_ATTEMPT"]}),encoding="utf-8")
+    source=work/"source";source.mkdir()
     compiled=False
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -108,8 +137,8 @@ def main():
         compiled=True
     finally:
         # Source files, response archive and plaintext are never artifacts, and do not survive into the UI step.
-        if source.exists():shutil.rmtree(source)
-        if not compiled and work.exists():shutil.rmtree(work)
+        if source.exists():remove_owned_tree(source,work,'source')
+        if not compiled and work.exists():remove_owned_tree(work,runner_temp,'ps5-original-source-oneoff-20261226')
 if __name__=="__main__":
     try:main()
     except Exception as e:
