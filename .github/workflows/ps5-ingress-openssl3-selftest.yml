@@ -1,0 +1,40 @@
+name: PS5 secret-free official OpenSSL 3 ingress selftest
+on:
+  push:
+    branches:
+      - qa/ps5-ingress-openssl3-selftest
+    paths:
+      - '.github/workflows/ps5-ingress-openssl3-selftest.yml'
+      - 'tools/Hub-QA-Ingress-Windows.py'
+permissions:
+  contents: read
+jobs:
+  synthetic_toolchain:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa/ps5-ingress-openssl3-selftest' && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.run_attempt == 1
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout only reviewed public toolchain script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify actual hosted OpenSSL 3 installation and synthetic authenticated encrypted frame
+        shell: pwsh
+        env:
+          QA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:QA_RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or (git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'EXACT_HOSTED_WINDOWS_PUBLIC_PIN_REQUIRED'}
+          $open=Join-Path $env:ProgramFiles 'OpenSSL\bin\openssl.exe'
+          if(!(Test-Path -LiteralPath $open -PathType Leaf)){throw 'OFFICIAL_OPENSSL3_BINARY_MISSING'}
+          $version=(& $open version).Trim()
+          if($LASTEXITCODE -ne 0 -or $version -cnotmatch '^OpenSSL 3\.[0-9]+\.[0-9]+(?:[A-Za-z0-9.-]*)?\s'){throw 'OFFICIAL_OPENSSL3_VERSION_REQUIRED'}
+          Write-Host ('ACTUAL_OFFICIAL_OPENSSL_VERSION='+$version)
+          $uploader=Join-Path $env:RUNNER_TEMP 'Hub-QA-Ingress-Windows.py'
+          & python -B -c "import pathlib,subprocess,sys; p=pathlib.Path(sys.argv[1]); p.touch(exist_ok=False); p.write_bytes(subprocess.check_output(['git','show','HEAD:tools/Hub-QA-Ingress-Windows.py']))" $uploader
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $uploader -Algorithm SHA256).Hash.ToLowerInvariant() -cne '333f403c66040c3389cb8b0ae28d4a9105264ed7aaa8478aba4d00924cedbe4c'){throw 'EXACT_REVIEWED_UPLOADER_PIN_MISMATCH'}
+          & python -B $uploader --selftest
+          if($LASTEXITCODE -ne 0){throw 'SYNTHETIC_INGRESS_TOOLCHAIN_REFUSED'}
+          Remove-Item -LiteralPath $uploader -Force
+          Write-Host 'PS5_SECRETLESS_OPENSSL3_AUTHENTICATED_CMS_SELFTEST_PASS_NO_NETWORK_NO_UPLOAD_NO_BUILD'
