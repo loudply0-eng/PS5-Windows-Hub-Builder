@@ -1,0 +1,75 @@
+name: PS5 original historical source one-off diagnostics UI QA
+on:
+  workflow_dispatch:
+    inputs:
+      expected_public_commit:
+        description: Exact reviewed public main commit SHA after merge
+        type: string
+        required: true
+      confirm_oneoff:
+        description: Enter PS5-ORIGINAL-016-DIAGNOSTICS-QA to run source-only QA
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ps5-original-source-oneoff-20261226
+  cancel-in-progress: false
+jobs:
+  source_baseline_and_port:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.triggering_actor == 'loudply0-eng' && inputs.confirm_oneoff == 'PS5-ORIGINAL-016-DIAGNOSTICS-QA' && inputs.expected_public_commit == github.sha
+    runs-on: windows-latest
+    environment: ps5-private-source-build
+    timeout-minutes: 12
+    steps:
+      - name: Gate immutable public dispatch
+        shell: pwsh
+        env:
+          EXPECTED_PUBLIC_COMMIT: ${{ inputs.expected_public_commit }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REPOSITORY_ID -ne '1469726932' -or $env:GITHUB_REPOSITORY_OWNER_ID -ne '277810005' -or
+             $env:GITHUB_ACTOR_ID -ne '277810005' -or $env:GITHUB_TRIGGERING_ACTOR -ne 'loudply0-eng' -or
+             $env:GITHUB_REF -cne 'refs/heads/main' -or $env:EXPECTED_PUBLIC_COMMIT -cne $env:GITHUB_SHA -or
+             $env:EXPECTED_PUBLIC_COMMIT -cnotmatch '^[0-9a-f]{40}$'){throw 'PINNED_OWNER_MAIN_GATE'}
+      - name: Checkout only reviewed public adapter and QA scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify public checkout and setup exact .NET SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'PUBLIC_CHECKOUT_PIN_MISMATCH'}
+      - name: Setup pinned SDK before source secret scope
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '8.0.428'
+      - name: Compile private historical baseline then tiny targeted diagnostics port
+        shell: pwsh
+        env:
+          PS5_QA_20261226_016_SRC_A: ${{ secrets.PS5_QA_20261226_016_SRC_A }}
+          PS5_QA_20261226_016_SRC_B: ${{ secrets.PS5_QA_20261226_016_SRC_B }}
+          PS5_QA_20261226_016_SRC_C: ${{ secrets.PS5_QA_20261226_016_SRC_C }}
+          PS5_QA_20261226_016_SRC_D: ${{ secrets.PS5_QA_20261226_016_SRC_D }}
+        run: |
+          $ErrorActionPreference='Stop'
+          python qa/ps5-original-oneoff/compile.py
+          if($LASTEXITCODE -ne 0){throw 'SOURCE_BASELINE_OR_PORT_COMPILE_FAILED'}
+      - name: Actual baseline and candidate Settings UI through isolated hosted entrypoint
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          ./qa/ps5-original-oneoff/run-ui.ps1
+      - name: Always scrub runner-only source and compiled files
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $work=Join-Path $env:RUNNER_TEMP 'ps5-original-source-oneoff-20261226'
+          if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
+          if(Test-Path -LiteralPath $work){throw 'RUNNER_CLEANUP_FAILED'}
+          Write-Host 'RUNNER_SOURCE_AND_COMPILED_FILES_REMOVED_NO_ARTIFACT'
+# No artifact, release, signing, production updater, repository credential or private repo checkout.
+# Owner removes only four exclusive temporary environment secret names after this run settles, even if failed/cancelled.
