@@ -63,7 +63,10 @@ internal static class Program
                 return 6;
             }
 
-            Application.Run(new MainForm());
+            SandboxRuntimeConfig? runtime = null;
+            try { runtime = SandboxRuntimeConfig.Parse(args); }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { }
+            Application.Run(new MainForm(sandboxConfig: runtime));
             return 0;
         }
         finally
