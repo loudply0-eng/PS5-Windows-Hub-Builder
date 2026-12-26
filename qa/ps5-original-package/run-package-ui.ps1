@@ -171,6 +171,15 @@ function UniqueButton($element,[string]$name){
   if($hits.Count -ne 1){throw 'EXPECTED_UI_BUTTON_NOT_UNIQUE'}
   return $hits[0]
 }
+function AssertNoExperimentalNavigation($window){
+  $hits=@(ByType $window ([System.Windows.Automation.ControlType]::Button)|Where-Object {!$_.Current.IsOffscreen -and $_.Current.Name -in @('AnyPS5 / ELF','أداة ELF التجريبية')})
+  if($hits.Count -ne 0){throw 'EXPERIMENTAL_ELF_NAVIGATION_VISIBLE'}
+}
+function AssertReadableButton($container,[string]$name,[int]$minimumHeight=36){
+  $button=UniqueButton $container $name
+  $r=$button.Current.BoundingRectangle;$outer=$container.Current.BoundingRectangle
+  if($r.IsEmpty -or $outer.IsEmpty -or $r.Height -lt $minimumHeight -or $r.Width -lt 80 -or $r.Left -lt $outer.Left -or $r.Right -gt $outer.Right -or $r.Top -lt $outer.Top -or $r.Bottom -gt $outer.Bottom){throw 'EXPECTED_READABLE_CONTROL_BOUNDS_INVALID'}
+}
 function ClickButton($button,[int]$processId){
   if(!$button.Current.IsEnabled -or $button.Current.ProcessId -ne $processId -or $button.Current.NativeWindowHandle -eq 0){throw 'UI_BUTTON_NOT_SAFE_TO_ACTIVATE'}
   $button.SetFocus()
@@ -226,21 +235,27 @@ try{
   # The actual bundled original Program.Main runs and exposes its real original navigation.
   $window=WaitTop $id 'PS5 Windows Hub | 0.1.7' 'BUNDLED_MAIN'
   Write-Host 'ACTUAL_BUNDLED_017_EXACT_NATIVE_WINDOW_AND_PID_VERIFIED'
-  foreach($name in @('مكتبة الألعاب','الرسوم والأداء','التعريب والإضافات','الإعدادات العامة')){[void](UniqueButton $window $name)}
+  foreach($name in @('تشغيل الألعاب','مكتبة الألعاب','الرسوم والأداء','التعريب والإضافات','الإعدادات العامة')){AssertReadableButton $window $name}
+  AssertNoExperimentalNavigation $window
+  Write-Host 'ACTUAL_BUNDLED_EXPERIMENTAL_ELF_NAV_HIDDEN_OTHER_FIVE_NAV_CONTROLS_VISIBLE_READABLE_BOUNDS'
   $settings=UniqueButton $window 'الإعدادات العامة';ClickButton $settings $id;Start-Sleep -Milliseconds 350
   [void](UniqueButton $window 'تحقق من التحديثات')
   $language=@(ByType $window ([System.Windows.Automation.ControlType]::Text)|Where-Object {$_.Current.Name -ceq 'لغة واجهة المحاكي' -and !$_.Current.IsOffscreen})
   if($language.Count -lt 1){throw 'ORIGINAL_LANGUAGE_SETTING_NOT_VISIBLE'}
   Write-Host 'ACTUAL_BUNDLED_ORIGINAL_GENERAL_SETTINGS_NAV_LANGUAGE_UPDATE_PRESENT'
+  AssertNoExperimentalNavigation $window
+  AssertReadableButton $window 'فحص البرنامج وسجل اللعبة / Diagnostics'
   $diagnostics=UniqueButton $window 'فحص البرنامج وسجل اللعبة / Diagnostics';ClickButton $diagnostics $id
   Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_EXACT_BUTTON_POSTED'
   $dialog=WaitTop $id 'تشخيص PS5 Windows Hub | Diagnostics' 'BUNDLED_DIAGNOSTICS_MODAL'
   Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_OWNED_MODAL_NATIVE_EXACT_PID_TITLE_VERIFIED'
   SelectTab $dialog 'سلامة الملفات / Integrity'
-  foreach($name in @('١. اختيار مجلد البرنامج','٢. فحص الملفات','٣. نسخ التقرير')){[void](UniqueButton $dialog $name)}
+  foreach($name in @('١. اختيار مجلد البرنامج','٢. فحص الملفات','٣. نسخ التقرير')){AssertReadableButton $dialog $name}
   Write-Host 'ACTUAL_BUNDLED_INTEGRITY_TAB_CONTROLS_VERIFIED'
   SelectTab $dialog 'تحليل سجل اللعبة / Logs'
-  $choose=UniqueButton $dialog '١. اختيار السجل';[void](UniqueButton $dialog '٢. تحليل السبب المحتمل')
+  foreach($name in @('١. اختيار السجل','٢. تحليل السبب المحتمل','٣. نسخ التقرير')){AssertReadableButton $dialog $name}
+  Write-Host 'ACTUAL_BUNDLED_DIAGNOSTICS_BOTH_TABS_COPY_CONTROLS_AND_READABLE_BOUNDS_VERIFIED'
+  $choose=UniqueButton $dialog '١. اختيار السجل'
   # Attempt actual native picker on synthetic log only. If native UI automation is unavailable,
   # preserve explicit unverified result rather than guessing or opening arbitrary files.
   $logProof=$false;$picker=$null

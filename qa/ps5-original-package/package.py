@@ -92,7 +92,17 @@ def main():
         orig=matches[0];newline=b"\r\n" if orig.endswith(b"\r\n") else b"\n";indent=orig[:len(orig)-len(orig.lstrip(b" \t"))]
         patched=main_data.replace(orig,orig+indent+scope.NEW_CALL+newline,1)
         if len(patched)!=135739 or sha(patched)!=scope.CANDIDATE_SHA or patched.replace(indent+scope.NEW_CALL+newline,b"",1)!=main_data:fail("TARGETED_TRANSFORM_MISMATCH")
-        main.write_bytes(patched)
+        # Hide only the explicitly unwanted experimental navigation entry; keep its actual page,
+        # ordinary game/engine routes, original settings, language and all original source methods.
+        hide_anchor=[line for line in patched.splitlines(keepends=True) if sha(line.strip())=="4e6c40f16284e5ee3b742a9a59c66047c00e146c63225845470672ab37c4be9f"]
+        if len(hide_anchor)!=1:fail("EXPERIMENTAL_NAV_ANCHOR_NOT_UNIQUE")
+        hide_line=hide_anchor[0]
+        hide_indent=hide_line[:len(hide_line)-len(hide_line.lstrip(b" \t"))]
+        hide_newline=b"\r\n" if hide_line.endswith(b"\r\n") else b"\n"
+        hide_delta=hide_indent+b"dashboardButtons[1].Visible = false;"+hide_newline+hide_indent+b"dashboardButtons[1].TabStop = false;"+hide_newline
+        final=patched.replace(hide_line,hide_line+hide_delta,1)
+        if len(hide_delta)!=80 or len(final)!=135819 or sha(final)!="bf5c1ba65c6a962f6a3ae3c3bc43afbbe4c50c498cf36bd3372a21fec25b13f4" or final.replace(hide_delta,b"",1)!=patched:fail("EXPERIMENTAL_NAV_ONLY_DELTA_MISMATCH")
+        main.write_bytes(final)
         asm=source/"Properties"/"AssemblyInfo.cs";old=asm.read_bytes()
         if len(old)!=664 or sha(old)!=ASSEM016_SHA or old.count(b"0.1.6")!=3:fail("ASSEMBLY_METADATA_PIN_MISMATCH")
         new=old.replace(b"0.1.6",b"0.1.7")
@@ -108,7 +118,7 @@ def main():
         changed={n for n,h in originals.items() if current.get(n)!=h};added=set(current)-set(originals)
         if changed!={"Source/PS5WindowsHub/MainForm.cs","Source/Properties/AssemblyInfo.cs"} or len(added)!=4 or len(current)!=36:
             fail("UNEXPECTED_SOURCE_DELTA")
-        print("SOURCE_DELTA_VERIFIED_32_ORIGINAL_30_UNCHANGED_MAINFORM73_BYTES_VERSION_ONLY_4_BENIGN_ADDITIONS",flush=True)
+        print("SOURCE_DELTA_VERIFIED_32_ORIGINAL_30_UNCHANGED_MAINFORM73_DIAGNOSTICS80_NAV_HIDE_VERSION_ONLY_4_BENIGN_ADDITIONS",flush=True)
         for name in ("PS5-Windows-Hub.csproj","Directory.Build.targets","NuGet.Config"):
             shutil.copyfile(HERE/name,project/name)
         publish=work/"publish";publish.mkdir()
@@ -138,7 +148,7 @@ def main():
         if not 0<package.stat().st_size<=100*1024**2:fail("QA_PACKAGE_SIZE_LIMIT")
         with zipfile.ZipFile(package) as z:
             if z.namelist()!=list(members) or z.testzip() or any(z.read(n)!=b for n,b in members.items()):fail("PACKAGE_READBACK_MISMATCH")
-        receipt={"source_delta":"30 unchanged original files, exact MainForm 73 bytes, version attributes only, 4 benign files","package_version":"0.1.7","package_bytes":package.stat().st_size,"package_sha256":sha(package.read_bytes()),"members":[{"name":n,"size":len(b),"sha256":sha(b)} for n,b in members.items()],"embedded_dll_exact":True,"bundle_entries":entries,"original_production_keys_accessed":False,"publication_allowed":False,"signed_original_update":False}
+        receipt={"source_delta":"30 unchanged original files, exact MainForm 73 diagnostics bytes and 80 experimental navigation visibility bytes, version attributes only, 4 benign files","package_version":"0.1.7","package_bytes":package.stat().st_size,"package_sha256":sha(package.read_bytes()),"members":[{"name":n,"size":len(b),"sha256":sha(b)} for n,b in members.items()],"embedded_dll_exact":True,"bundle_entries":entries,"original_production_keys_accessed":False,"publication_allowed":False,"signed_original_update":False}
         (work/"package-receipt.json").write_text(json.dumps(receipt),encoding="utf-8")
         print("ACTUAL_ORIGINAL_SOURCE_PACKAGE_TWO_MEMBERS_BUNDLE_SIDECAR_EXACT "+json.dumps(receipt,separators=(",",":")),flush=True)
         # Separate managed QA harness uses original verifier API only; no app/runtime changes.
