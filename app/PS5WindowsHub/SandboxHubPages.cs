@@ -13,9 +13,10 @@ internal sealed record QaInventory(QaFile[] files);
 internal sealed record SandboxRuntimeConfig(string EngineRoot, string InventoryPath, string InventorySha, string GameRoot)
 {
     internal string? StateShadowPin { get; init; }
+    internal bool OriginalOfflineVerification { get; init; }
     internal static SandboxRuntimeConfig? Parse(string[] args)
     {
-        if (args.Length is not (5 or 7) || args[0] != "--qa-sandbox" ||
+        if (args.Length < 5 || args.Length > 8 || args[0] != "--qa-sandbox" ||
             !string.Equals(Environment.UserName, "WDAGUtilityAccount", StringComparison.OrdinalIgnoreCase)) return null;
         var engine = Path.GetFullPath(args[1]);
         var inventory = Path.GetFullPath(args[2]);
@@ -25,12 +26,18 @@ internal sealed record SandboxRuntimeConfig(string EngineRoot, string InventoryP
             !(SandboxRuntimeGuard.Within(@"C:\Inputs", games) || SandboxRuntimeGuard.Within(@"C:\QAGames", games))) return null;
         if (args[3].Length != 64 || !args[3].All(Uri.IsHexDigit)) return null;
         string? statePin = null;
-        if (args.Length == 7)
+        bool originalOffline=false;
+        for(int i=5;i<args.Length;i++)
         {
-            if (args[5] != "--state-shadow-pin" || args[6].Length != 64 || !args[6].All(Uri.IsHexDigit)) return null;
-            statePin = args[6].ToLowerInvariant();
+            if(args[i]=="--state-shadow-pin" && statePin is null && i+1<args.Length)
+            {
+                var pin=args[++i];if(pin.Length!=64||!pin.All(Uri.IsHexDigit))return null;
+                statePin=pin.ToLowerInvariant();
+            }
+            else if(args[i]=="--original-update-offline"&&!originalOffline)originalOffline=true;
+            else return null;
         }
-        return new(engine, inventory, args[3].ToLowerInvariant(), games) { StateShadowPin = statePin };
+        return new(engine, inventory, args[3].ToLowerInvariant(), games) { StateShadowPin=statePin,OriginalOfflineVerification=originalOffline };
     }
 }
 
@@ -278,23 +285,43 @@ internal sealed class SandboxGamesPage : UserControl
 internal sealed class SandboxUpdatePage : UserControl
 {
     private readonly TextBox report = new() { Name = "QaUpdateReport", Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
-        ScrollBars = ScrollBars.Vertical, WordWrap = true, BackColor = PreviewTheme.Field, ForeColor = PreviewTheme.Text, Font = new Font("Segoe UI",11F) };
+        ScrollBars = ScrollBars.Vertical, WordWrap = true, BackColor = PreviewTheme.Field, ForeColor = PreviewTheme.Text, Font = new Font("Segoe UI",11F),RightToLeft=RightToLeft.Yes };
     private readonly PreviewReadableButton check = new() { Name = "QaUpdateCheck", Text = "فحص حزمة الاختبار", Dock = DockStyle.Fill };
-    internal SandboxUpdatePage()
+    private readonly PreviewReadableButton originalCheck=new(){Name="CheckOriginalOfflineUpdate",Text="فحص الحزمة الأصلية محلياً",Dock=DockStyle.Fill};
+    private readonly bool originalEnabled;
+    internal SandboxUpdatePage(bool enableOriginalOffline=false)
     {
         Name = "SandboxUpdatePage"; BackColor = PreviewTheme.Surface; RightToLeft = RightToLeft.Yes;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(18), BackColor = PreviewTheme.Surface };
+        originalEnabled=enableOriginalOffline&&string.Equals(Environment.UserName,"WDAGUtilityAccount",StringComparison.OrdinalIgnoreCase);
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Padding = new Padding(18), BackColor = PreviewTheme.Surface };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute,72));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,56)); layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        layout.Controls.Add(new Label { Name="QaUpdateTitle",Text="فحص التحديث التجريبي",Dock=DockStyle.Fill,ForeColor=PreviewTheme.Text,
-            Font=new Font("Segoe UI",18F,FontStyle.Bold),TextAlign=ContentAlignment.MiddleRight },0,0);
-        layout.Controls.Add(new Label { Name="QaUpdateSubtitle",Text="حزمة اختبار مصطنعة محلية ومفتاح مؤقت فقط. لا اتصال بالقناة الرسمية ولا تنزيل أو تثبيت إصدار حقيقي.",
-            Dock=DockStyle.Fill,ForeColor=PreviewTheme.Muted,Font=new Font("Segoe UI",11F),TextAlign=ContentAlignment.MiddleRight },0,1);
-        check.FlatStyle=FlatStyle.Flat;check.BackColor=PreviewTheme.Primary;check.ForeColor=PreviewTheme.Text;check.Font=new Font("Segoe UI",11F,FontStyle.Bold);check.UseVisualStyleBackColor=false;
-        check.FlatAppearance.BorderColor=PreviewTheme.Accent;check.Margin=new Padding(4);
-        layout.Controls.Add(check,0,2); layout.Controls.Add(report,0,3);Controls.Add(layout);
-        report.Text="اختبار التحقق من التوقيع والحجم والبصمة، بلا تثبيت.";
+        void Wide(Control c,int row){layout.Controls.Add(c,0,row);layout.SetColumnSpan(c,2);}
+        Wide(new Label { Name="QaUpdateTitle",Text="التحقق من حزم التحديث",Dock=DockStyle.Fill,ForeColor=PreviewTheme.Text,
+            Font=new Font("Segoe UI",18F,FontStyle.Bold),TextAlign=ContentAlignment.MiddleRight },0);
+        Wide(new Label { Name="QaUpdateSubtitle",Text="مساران منفصلان: حزمة اختبار بمفتاح مؤقت، أو الحزمة الأصلية 0.1.6 من ملفات Sandbox المحلية المصرح بها. لا تنزيل ولا تثبيت ولا اتصال بالقناة الرسمية.",
+            Dock=DockStyle.Fill,ForeColor=PreviewTheme.Muted,Font=new Font("Segoe UI",11F),TextAlign=ContentAlignment.MiddleRight },1);
+        foreach(var b in new Button[]{check,originalCheck}){
+            b.FlatStyle=FlatStyle.Flat;b.BackColor=PreviewTheme.Primary;b.ForeColor=PreviewTheme.Text;b.Font=new Font("Segoe UI",10.5F,FontStyle.Bold);b.UseVisualStyleBackColor=false;
+            b.FlatAppearance.BorderColor=PreviewTheme.Accent;b.Margin=new Padding(4);b.MinimumSize=new Size(0,40);
+        }
+        originalCheck.BackColor=PreviewTheme.Secondary;originalCheck.FlatAppearance.BorderColor=PreviewTheme.Border;
+        originalCheck.Enabled=originalEnabled;
+        layout.Controls.Add(check,0,2);layout.Controls.Add(originalCheck,1,2);Wide(report,3);Controls.Add(layout);
+        report.Text=originalEnabled?"فحص القراءة فقط: ملفات الإصدار الأصلي في C:\\QaInputs، أو حزمة الاختبار المصطنعة.":"فحص التوقيع والحجم والبصمة لحزمة الاختبار فقط. قراءة الحزمة الأصلية تحتاج مدخلات Sandbox المصرح بها.";
         check.Click+=(_,_)=>RunCheck();
+        originalCheck.Click+=async (_,_)=>{
+            if(!originalEnabled)return;
+            check.Enabled=originalCheck.Enabled=false;
+            report.Text="جاري التحقق محلياً؛ لا تنزيل أو تثبيت...";
+            try{
+                var receipt=await Task.Run(OracleOriginalOfflineVerifier.VerifyOriginalGuestInputs);
+                if(!IsDisposed&&!Disposing)ShowOriginal(receipt);
+            }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or CryptographicException or ArgumentException or NotSupportedException)
+            {if(!IsDisposed&&!Disposing)report.Text="رفض الحزمة أو تعذّر التحقق من المدخلات الأصلية. لم يتم تثبيت أي ملف.";}
+            finally{if(!IsDisposed&&!Disposing){check.Enabled=true;originalCheck.Enabled=originalEnabled;}}
+        };
     }
     internal SandboxFeedReceipt RunCheck()
     {
@@ -303,5 +330,18 @@ internal sealed class SandboxUpdatePage : UserControl
         report.Text=$"نجح التحقق من بيان وحزمة الاختبار فقط.\r\nالإصدار التجريبي: {result.Version}\r\nالحجم: {result.Bytes} بايت\r\nSHA-256: {result.Sha256}\r\nلا تنزيل رسمي ولا تثبيت ولا تحديث للنسخة الأصلية.";
         return result;
     }
+    private void ShowOriginal(OfflineUpdateReceipt result){
+        report.Text=$"بيان الإصدار الأصلي {result.Metadata.Version}: توقيع موثّق بالمفتاح العام الأصلي.\r\n"
+            +$"الحد الأدنى المدعوم: {result.Metadata.MinimumVersion}\r\n"
+            +$"حجم الحزمة المعلن: {result.Metadata.Size} بايت\r\n"
+            +(result.PackageVerified?$"الحزمة المحلية مطابقة: {result.VerifiedMemberCount}/2 ملفين موثّقين.\r\n":"البيان موثّق فقط؛ الحزمة لم تُفحص.\r\n")
+            +"لا تنزيل رسمي ولا تثبيت ولا تحديث للنسخة الأصلية. هذا ليس اختبار ترقية.";
+    }
+    // CI uses exact public metadata bytes; never claims the package was checked without supplying it.
+    internal OfflineUpdateReceipt ObserveOriginalMetadataForQa(byte[] manifest,byte[] signature){
+        var result=OracleOriginalOfflineVerifier.VerifyOriginalMetadata(manifest,signature,"0.1.6");
+        ShowOriginal(result);return result;
+    }
+    internal bool OriginalGuestCheckEnabled=>originalCheck.Enabled;
     internal string ReportText => report.Text;
 }
