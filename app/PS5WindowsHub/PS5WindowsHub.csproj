@@ -10,4 +10,14 @@
     <Product>PS5 WINDOWS HUB diagnostics preview</Product>
     <Version>0.1.1-preview.1</Version>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(QaStableShape)' == 'true'">
+    <AssemblyName>PS5-Windows-Hub</AssemblyName>
+    <Product>PS5 Windows Hub 0.1.7 QA Sandbox Only - NOT RELEASE</Product>
+    <Version>0.1.7</Version>
+    <AssemblyVersion>0.1.7.0</AssemblyVersion>
+    <FileVersion>0.1.7.0</FileVersion>
+    <DefineConstants>$(DefineConstants);QA_STABLE_SHAPE</DefineConstants>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
 </Project>
