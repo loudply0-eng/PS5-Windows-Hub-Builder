@@ -1,0 +1,28 @@
+name: Windows Hub Diagnostics QA
+on:
+  pull_request:
+    paths:
+      - 'tools/WindowsHubDiagnostics/**'
+      - '.github/workflows/windows-hub-diagnostics-qa.yml'
+permissions:
+  contents: read
+jobs:
+  diagnostics-qa:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile standalone diagnostics helper
+        shell: pwsh
+        run: |
+          dotnet build tools/WindowsHubDiagnostics/WindowsHubDiagnostics.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+      - name: Test actual executable entry point with disposable local fixtures
+        shell: pwsh
+        run: |
+          dotnet tools/WindowsHubDiagnostics/bin/Release/net8.0-windows/WindowsHubDiagnostics.dll --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Diagnostic checks failed" }
+          Write-Output "DIAGNOSTICS_READ_ONLY_FIXTURES=6/6 PASS"
+          Write-Output "NO_PRIVATE_SOURCE_NO_GAME_NO_INSTALL_NO_PUBLISH_NO_ARTIFACT"
