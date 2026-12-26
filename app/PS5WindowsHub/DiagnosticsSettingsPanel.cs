@@ -354,6 +354,75 @@ internal static class DiagnosticsSettingsQa
                 Console.WriteLine("LOG_LAYOUT_SIZE=" + size + " BUTTONS=" + string.Join(",", logButtons.Select(b=>b.Height)) + " REPORT_HEIGHT=" + logReport.Height);
                 form.SelectPreviewView("Integrity");
             }
+            // Exercise the real Sandbox hub pages with synthetic local inputs; never launch fixture bytes.
+            var runtimeRoot = Path.Combine(root,"engine");
+            var gamesRoot = Path.Combine(root,"games");
+            var engineFile = Path.Combine(runtimeRoot,KytyEngineLauncher.EmulatorExecutableName);
+            var inventoryPath = Path.Combine(root,"engine-inventory.json");
+            var gameFile = Path.Combine(gamesRoot,"synthetic.elf");
+            Directory.CreateDirectory(runtimeRoot); Directory.CreateDirectory(gamesRoot);
+            try
+            {
+                var fakeEngine = Encoding.UTF8.GetBytes("synthetic process-path fixture, DO NOT EXECUTE");
+                File.WriteAllBytes(engineFile,fakeEngine);
+                File.WriteAllText(gameFile,"synthetic input path fixture, not a game");
+                var inventory = new QaInventory(new[]{new QaFile(KytyEngineLauncher.EmulatorExecutableName,
+                    fakeEngine.LongLength, Convert.ToHexString(SHA256.HashData(fakeEngine)).ToLowerInvariant())});
+                File.WriteAllBytes(inventoryPath,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(inventory));
+                var cfg = new SandboxRuntimeConfig(runtimeRoot,inventoryPath,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(inventoryPath))).ToLowerInvariant(),gamesRoot);
+                Require(SandboxRuntimeGuard.VerifyEngine(cfg).Count == 1, "full runtime inventory verified");
+                var launchInfo = SandboxRuntimeGuard.PrepareLaunch(cfg,gameFile);
+                Require(launchInfo.FileName == engineFile && launchInfo.ArgumentList.SequenceEqual(new[]{"--game",gameFile})
+                    && !launchInfo.UseShellExecute, "real Kyty launch route validated; synthetic fixture never executed");
+                bool Denied(Action operation)
+                {
+                    try { operation(); return false; }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or CryptographicException or UnauthorizedAccessException) { return true; }
+                }
+                Require(Denied(()=>SandboxRuntimeGuard.VerifyEngine(cfg with { InventorySha = new string('0',64) })), "wrong inventory pin rejected");
+                Require(Denied(()=>SandboxRuntimeGuard.ValidateGame(cfg,target)), "game outside approved root rejected");
+                File.AppendAllText(engineFile,"tampered");
+                Require(Denied(()=>SandboxRuntimeGuard.VerifyEngine(cfg)), "tampered runtime rejected");
+                File.WriteAllBytes(engineFile,fakeEngine);
+                var extra = Path.Combine(runtimeRoot,"unexpected.dll");
+                File.WriteAllText(extra,"synthetic");
+                Require(Denied(()=>SandboxRuntimeGuard.VerifyEngine(cfg)), "unexpected runtime file rejected");
+                File.Delete(extra);
+                using var fullForm = new MainForm(settings,sandboxConfig:cfg);
+                var fullLibrary = fullForm.Controls.Find("SandboxGamesPage",true).OfType<SandboxGamesPage>().Single();
+                Require(fullForm.SelectedPreviewView == "Games" && fullLibrary.LibraryCount == 0 && !fullLibrary.LaunchEnabled,
+                    "actual alternate Sandbox entrypoint, no unverified launch");
+                fullLibrary.Import(gameFile);
+                fullLibrary.Import(gameFile);
+                Require(fullLibrary.LibraryCount == 1 && !fullLibrary.LaunchEnabled, "real library import deduplicates, launch gated");
+                var engineTask = fullLibrary.CheckEngineAsync();
+                limit.Restart();
+                while (!engineTask.IsCompleted && limit.Elapsed < TimeSpan.FromSeconds(30)) { Application.DoEvents(); Thread.Sleep(10); }
+                Require(engineTask.IsCompletedSuccessfully && engineTask.GetAwaiter().GetResult() && fullLibrary.LaunchEnabled,
+                    "actual library UI readiness enables only verified launch route");
+                fullLibrary.RemoveSelected();
+                Require(fullLibrary.LibraryCount == 0 && !fullLibrary.LaunchEnabled && File.Exists(gameFile), "remove library reference only, never deletes file");
+                fullForm.SelectPreviewView("Update");
+                var updatePage = fullForm.Controls.Find("SandboxUpdatePage",true).OfType<SandboxUpdatePage>().Single();
+                Require(updatePage.RunCheck().Version == "0.1.2" && updatePage.ReportText.Contains("لا تنزيل رسمي ولا تثبيت"), "actual test feed verifies local signed synthetic payload, no install");
+                var feed = SandboxUpdateTest.CreateFixture();
+                Require(Denied(()=>SandboxUpdateTest.Check(feed.manifest,feed.signature,feed.publicKey,new byte[]{1,2},"0.1.1")),
+                    "test feed rejects altered package");
+                Require(Denied(()=>SandboxUpdateTest.Check(feed.manifest,feed.signature,UpdateTrust.PublicKeyBase64,feed.package,"0.1.1")),
+                    "test feed rejects production signing identity");
+                Require(Denied(()=>SandboxUpdateTest.Check(feed.manifest,feed.signature,feed.publicKey,feed.package,"0.1.3")),
+                    "test feed rejects rollback");
+                Require(fullForm.DiagnosticPreviewSafe && SandboxRuntimeConfig.Parse(Array.Empty<string>()) is null,
+                    "production updater still disabled; no runtime by default");
+            }
+            finally
+            {
+                if (File.Exists(engineFile)) File.Delete(engineFile);
+                if (File.Exists(gameFile)) File.Delete(gameFile);
+                if (File.Exists(inventoryPath)) File.Delete(inventoryPath);
+                if (Directory.Exists(runtimeRoot) && !Directory.EnumerateFileSystemEntries(runtimeRoot).Any()) Directory.Delete(runtimeRoot);
+                if (Directory.Exists(gamesRoot) && !Directory.EnumerateFileSystemEntries(gamesRoot).Any()) Directory.Delete(gamesRoot);
+            }
             Console.WriteLine("PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=" + assertions);
             Console.WriteLine("NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION");
             return 0;
