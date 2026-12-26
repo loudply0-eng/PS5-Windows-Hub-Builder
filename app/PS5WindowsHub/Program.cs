@@ -7,12 +7,14 @@ internal static class Program
     private static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (args.Length == 1 && string.Equals(args[0], "--diagnostics-qa", StringComparison.Ordinal))
+            return DiagnosticsSettingsQa.Run();
         var isHealthCheck = args.Length == 1 &&
             string.Equals(args[0], "--health-check", StringComparison.Ordinal);
 
         using var instanceMutex = new Mutex(
             initiallyOwned: true,
-            name: @"Local\PS5WindowsHub.AppInstance",
+            name: @"Local\PS5WindowsHub.DiagnosticsPreview.AppInstance",
             createdNew: out var createdNew);
 
         if (!createdNew)
@@ -44,7 +46,7 @@ internal static class Program
 
         using var updateMutex = new Mutex(
             initiallyOwned: false,
-            name: @"Local\PS5WindowsHub.UpdateTransaction");
+            name: @"Local\PS5WindowsHub.DiagnosticsPreview.UpdateTransaction");
         var ownsUpdateMutex = false;
         try
         {
