@@ -118,7 +118,7 @@ internal sealed class MainForm : Form
         AddView("Games", sandboxConfig is null ? "الألعاب · غير متاحة" : "مكتبة الألعاب", games, 3);
         if (sandboxConfig is not null)
         {
-            AddView("Update", "فحص التحديث", new SandboxUpdatePage(), 4);
+            AddView("Update", "فحص التحديث", new SandboxUpdatePage(sandboxConfig.OriginalOfflineVerification), 4);
             AddView("State", "توافق البيانات", new HubStateCompatibilityPage(sandboxConfig.StateShadowPin), 5);
         }
         sidebar.Controls.Add(new Label { Name = "SidebarNote", Text = "قراءة محلية فقط\nلا تثبيت ولا رفع",
