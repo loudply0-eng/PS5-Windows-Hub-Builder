@@ -66,9 +66,9 @@ internal sealed class PreviewReadableButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         if (Enabled) { base.OnPaint(e); return; }
-        e.Graphics.Clear(Color.FromArgb(45, 59, 78));
+        e.Graphics.Clear(PreviewTheme.DisabledSurface);
         TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle,
-            Color.FromArgb(206, 220, 237), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+            PreviewTheme.DisabledText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
             TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft | TextFormatFlags.NoPrefix);
     }
 }
@@ -93,50 +93,12 @@ internal sealed class DiagnosticsSettingsPanel : UserControl
         baseline = reference ?? HubIntegrityDiagnostics.OriginalPs5;
         Name = "DiagnosticsSettingsPanel";
         RightToLeft = RightToLeft.Yes;
-        BackColor = Color.FromArgb(22, 30, 43);
-        ForeColor = Color.White;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4,
-            Padding = new Padding(8), BackColor = BackColor };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var title = new Label
-        {
-            Name = "DiagnosticTitle", Text = "تشخيص ملفات PS5 | قراءة فقط\nيقارن الملفات بالإصدار الرسمي المعروف " + baseline.Version + " ولا يختبر تشغيل الألعاب.",
-            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11F, FontStyle.Bold), ForeColor = Color.White,
-            TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(3, 0, 3, 4)
-        };
-        layout.Controls.Add(title, 0, 0); layout.SetColumnSpan(title, 3);
-        layout.Controls.Add(folder, 0, 1); layout.SetColumnSpan(folder, 3);
-        foreach (var button in new Button[] { choose, scan, copy })
-        {
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 1;
-            button.FlatAppearance.BorderColor = Color.FromArgb(105, 154, 207);
-            button.BackColor = Color.FromArgb(30, 82, 145);
-            button.ForeColor = Color.White;
-            button.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
-            button.RightToLeft = RightToLeft.Yes;
-            button.TextAlign = ContentAlignment.MiddleCenter;
-            button.MinimumSize = new Size(0, 38);
-            button.Margin = new Padding(4);
-            button.Cursor = Cursors.Hand;
-            button.UseVisualStyleBackColor = false;
-        }
-        // Distinct action hierarchy: selection and copy secondary; the actual scan is the primary action.
-        choose.BackColor = Color.FromArgb(43, 62, 89);
-        choose.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 84, 121);
-        scan.BackColor = Color.FromArgb(26, 92, 175);
-        scan.FlatAppearance.MouseOverBackColor = Color.FromArgb(37, 115, 208);
-        copy.BackColor = Color.FromArgb(43, 62, 89);
-        copy.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 84, 121);
-        layout.Controls.Add(choose, 0, 2); layout.Controls.Add(scan, 1, 2); layout.Controls.Add(copy, 2, 2);
-        layout.Controls.Add(report, 0, 3); layout.SetColumnSpan(report, 3);
-        Controls.Add(layout);
+        BackColor = PreviewTheme.Surface;
+        ForeColor = PreviewTheme.Text;
+        var card = PreviewTheme.DiagnosticCard("DiagnosticTitle", "سلامة ملفات البرنامج", "DiagnosticSubtitle",
+            "مقارنة بالبصمة والحجم للإصدار المعروف " + baseline.Version + " — لا يختبر تشغيل الألعاب.",
+            "مجلد النسخة المراد فحصها", "نتيجة الفحص", folder, report, choose, scan, copy);
+        Controls.Add(card);
         report.Text = "اختر مجلد ملفات الإصدار الأصلي، ثم فحص الملفات. لا رفع للمعلومات أو تعديل للملفات.";
         choose.Click += (_, _) =>
         {
@@ -242,16 +204,17 @@ internal static class DiagnosticsSettingsQa
             using var panel = new DiagnosticsSettingsPanel(new DiagnosticBaseline("QA fixture", new[]{item}));
             using var form = new MainForm(settings, panel);
             form.CreateControl();
-            var tab = form.Controls.Find("SettingsPage", true).OfType<TabPage>().Single();
+            var tab = form.Controls.Find("SettingsPage", true).OfType<Panel>().Single();
             Require(tab.Controls.Find("DiagnosticsSettingsPanel", true).Single() == panel, "actual Settings page contains diagnostics");
-            Require(tab.Text == "الإعدادات", "Arabic Settings caption");
-            var previewTabs = (TabControl)tab.Parent!;
-            Require(previewTabs.TabPages.Count == 2 && !previewTabs.TabPages.Cast<TabPage>()
-                .Any(p => p.Text.Contains("ELF", StringComparison.OrdinalIgnoreCase)), "legacy ELF tab not exposed");
-            Require(previewTabs.SelectedTab == tab, "Settings initially selected");
-            var gamesPage = previewTabs.TabPages.Cast<TabPage>().Single(p => p.Name == "PreviewGamesPage");
-            Require(gamesPage.Text.Contains("غير متاحة") && gamesPage.Controls.Find("PreviewGamesTitle", true).Length == 1
-                && gamesPage.Controls.Cast<Control>().SelectMany(c => c.Controls.Cast<Control>()).All(c => c is not Button),
+            var sidebar = form.Controls.Find("PreviewSidebar", true).OfType<TableLayoutPanel>().Single();
+            Require(sidebar.Controls.Find("SettingsCaption", true).OfType<Label>().Single().Text == "الإعدادات", "Arabic Settings caption");
+            var sidebarButtons = sidebar.Controls.OfType<Button>().ToArray();
+            Require(sidebarButtons.Length == 3 && !sidebarButtons.Any(b => b.Text.Contains("ELF", StringComparison.OrdinalIgnoreCase)), "legacy ELF tab not exposed");
+            Require(form.SelectedPreviewView == "Integrity", "Settings initially selected");
+            var gamesPage = tab.Controls.Find("PreviewGamesPage", true).OfType<Panel>().Single();
+            Require(sidebarButtons.Single(b => b.Name == "NavGames").Text.Contains("غير متاحة") &&
+                gamesPage.Controls.Find("PreviewGamesTitle", true).Length == 1 &&
+                gamesPage.Controls.Cast<Control>().SelectMany(c => c.Controls.Cast<Control>()).All(c => c is not Button),
                 "games placeholder clearly unavailable, no launch controls");
             Require(panel.IsReportReadOnly, "report and selected path read-only");
             var chooseAction = panel.Controls.Find("DiagnosticChoose", true).OfType<Button>().Single();
@@ -260,7 +223,7 @@ internal static class DiagnosticsSettingsQa
             Require(chooseAction.Enabled && !scanAction.Enabled && !copyAction.Enabled &&
                 chooseAction.BackColor == copyAction.BackColor && scanAction.BackColor != chooseAction.BackColor,
                 "initial action status and primary/secondary hierarchy");
-            ((TabControl)tab.Parent!).SelectedTab = tab;
+            form.SelectPreviewView("Integrity");
             panel.SelectFolder(root);
             Require(scanAction.Enabled && !copyAction.Enabled && panel.ReportText.Contains("تم اختيار المجلد"), "selection enables scan, not stale report copy");
             var task = panel.ScanSelectedAsync();
@@ -277,10 +240,8 @@ internal static class DiagnosticsSettingsQa
             Require(form.Text.Contains("نسخة اختبار مستقلة", StringComparison.Ordinal), "preview label");
             Require(form.DiagnosticPreviewSafe, "original update and launch actions disabled");
             var logPanel = tab.Controls.Find("GameLogSettingsPanel", true).OfType<GameLogSettingsPanel>().Single();
-            var views = tab.Controls.Find("DiagnosticViews", true).OfType<TabControl>().Single();
-            var gameLogView = views.TabPages.Cast<TabPage>().Single(p => p.Name == "GameLogView");
-            Require(views.TabPages.Count == 2 && gameLogView.Text == "تحليل سجل اللعبة" &&
-                gameLogView.Controls.Contains(logPanel), "log analysis integrated inside actual Settings");
+            Require(sidebarButtons.Single(b => b.Name == "NavGameLog").Text == "تحليل سجل اللعبة" &&
+                tab.Controls.Contains(logPanel), "log analysis integrated inside actual Settings");
             Require(logPanel.IsReadOnly && !logPanel.CopyEnabled, "log input/report read-only, empty copy disabled");
             var logText = "Engine started\nVK_ERROR_DEVICE_LOST\nexit code 1\naccess violation\nVulkan initialization failed\n";
             File.WriteAllText(logFixture, logText);
@@ -308,7 +269,7 @@ internal static class DiagnosticsSettingsQa
             Require(Rejects(invalidText), "binary/nontext rejected");
             Require(Rejects(target), "executable extension rejected");
             Require(Rejects(@"\\example.invalid\share\game.log"), "network path rejected");
-            views.SelectedTab = gameLogView;
+            form.SelectPreviewView("GameLog");
             logPanel.SelectLog(logFixture);
             var logTask = logPanel.AnalyzeSelectedAsync();
             limit.Restart();
@@ -318,7 +279,18 @@ internal static class DiagnosticsSettingsQa
             Require(logPanel.CopyEnabled && logPanel.ReportText.Contains("VK_ERROR_DEVICE_LOST") &&
                 logPanel.ReportText.Contains("سطر 2:") && logPanel.ReportText.Contains("السبب النهائي غير مثبت"), "localized report with exact evidence and uncertainty");
             Require(File.ReadAllBytes(logFixture).SequenceEqual(expectedLogBytes), "user-selected synthetic log unchanged");
-            views.SelectedIndex = 0;
+            form.SelectPreviewView("Integrity");
+            Require(PreviewTheme.Contrast(PreviewTheme.Text, PreviewTheme.Surface) >= 4.5 &&
+                PreviewTheme.Contrast(PreviewTheme.Muted, PreviewTheme.Surface) >= 4.5 &&
+                PreviewTheme.Contrast(PreviewTheme.Text, PreviewTheme.Primary) >= 4.5 &&
+                PreviewTheme.Contrast(PreviewTheme.Text, PreviewTheme.Field) >= 4.5 &&
+                PreviewTheme.Contrast(PreviewTheme.DisabledText, PreviewTheme.DisabledSurface) >= 4.5 &&
+                PreviewTheme.Contrast(PreviewTheme.BadgeText, PreviewTheme.BadgeSurface) >= 4.5,
+                "WCAG AA contrast for key text and surfaces");
+            Require(form.SelectedPreviewView == "Integrity" && sidebarButtons.Single(b => b.Name == "NavIntegrity").BackColor == PreviewTheme.ActiveNav, "active navigation state");
+            form.SelectPreviewView("Games");
+            Require(form.SelectedPreviewView == "Games" && tab.Controls.GetChildIndex(gamesPage) == 0, "games explanatory panel selected, no launch");
+            form.SelectPreviewView("Integrity");
             // Exercise the actual nested Settings layout at minimum, regular and large window sizes.
             var sizes = new[] { form.MinimumSize, new Size(1060,760), new Size(1440,900) };
             foreach (var size in sizes)
@@ -346,7 +318,17 @@ internal static class DiagnosticsSettingsQa
                             new Size(Math.Max(1, label.ClientSize.Width - label.Padding.Horizontal), int.MaxValue),
                             TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft | TextFormatFlags.NoPrefix)
                         + " FITS=" + Fits(label));
-                Require(Fits(heading) && Fits(subtitle) && Fits(notice) && Fits(title), "heading/status/diagnostics labels fit " + size);
+                var detail = panel.Controls.Find("DiagnosticSubtitle", true).OfType<Label>().Single();
+                var badge = form.Controls.Find("PreviewBadge", true).OfType<Label>().Single();
+                Require(Fits(heading) && Fits(subtitle) && Fits(notice) && Fits(title) && Fits(detail) && Fits(badge), "heading/status/diagnostics labels fit " + size);
+                Require(sidebarButtons.All(b => b.Height >= 40 &&
+                    TextRenderer.MeasureText(b.Text, b.Font, new Size(Math.Max(1,b.ClientSize.Width-b.Padding.Horizontal-6), int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft).Height <= b.ClientSize.Height-6)
+                    && Fits(sidebar.Controls.Find("SettingsCaption", true).OfType<Label>().Single()),
+                    "sidebar captions fit " + size);
+                Require(sidebar.Width >= 160 && tab.Width >= 500 && sidebar.Bounds.Right <= tab.Bounds.Left ||
+                    sidebar.Width >= 160 && tab.Width >= 500 && tab.Bounds.Right <= sidebar.Bounds.Left,
+                    "sidebar and content do not overlap " + size);
                 var actionButtons = new[] { "DiagnosticChoose", "DiagnosticScan", "DiagnosticCopy" }
                     .Select(n => panel.Controls.Find(n, true).OfType<Button>().Single()).ToArray();
                 Require(actionButtons.All(b => b.Height >= 36 &&
@@ -354,22 +336,23 @@ internal static class DiagnosticsSettingsQa
                     TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft).Height <= b.ClientSize.Height - 6),
                     "all three action captions fit at " + size);
                 var reportBox = panel.Controls.Find("DiagnosticReport", true).OfType<TextBox>().Single();
-                Require(reportBox.Height >= 90 && ((TabControl)tab.Parent!).ItemSize.Height >= 32,
+                Require(reportBox.Height >= 90 && reportBox.BackColor == PreviewTheme.Field,
                     "report and tab header usable at " + size);
                 Console.WriteLine("LAYOUT_SIZE=" + size + " BUTTONS=" + string.Join(",", actionButtons.Select(b=>b.Height)) + " REPORT_HEIGHT=" + reportBox.Height);
-                views.SelectedTab = gameLogView;
+                form.SelectPreviewView("GameLog");
                 LayoutTree(form);
                 LayoutTree(form);
                 var logTitle = logPanel.Controls.Find("GameLogTitle", true).OfType<Label>().Single();
                 var logButtons = new[] { "GameLogChoose", "GameLogAnalyze", "GameLogCopy" }
                     .Select(n => logPanel.Controls.Find(n, true).OfType<Button>().Single()).ToArray();
-                Require(Fits(logTitle) && logButtons.All(b => b.Height >= 36 &&
+                var logDetail = logPanel.Controls.Find("GameLogSubtitle", true).OfType<Label>().Single();
+                Require(Fits(logTitle) && Fits(logDetail) && form.SelectedPreviewView == "GameLog" && tab.Controls.GetChildIndex(logPanel) == 0 && logButtons.All(b => b.Height >= 36 &&
                     TextRenderer.MeasureText(b.Text, b.Font, new Size(Math.Max(1,b.ClientSize.Width-10), int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft).Height <= b.ClientSize.Height-6), "log title/actions fit at " + size);
                 var logReport = logPanel.Controls.Find("GameLogReport", true).OfType<TextBox>().Single();
                 Require(logReport.Height >= 90, "log report usable at " + size);
                 Console.WriteLine("LOG_LAYOUT_SIZE=" + size + " BUTTONS=" + string.Join(",", logButtons.Select(b=>b.Height)) + " REPORT_HEIGHT=" + logReport.Height);
-                views.SelectedIndex = 0;
+                form.SelectPreviewView("Integrity");
             }
             Console.WriteLine("PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=" + assertions);
             Console.WriteLine("NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION");
