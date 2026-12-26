@@ -36,6 +36,9 @@ internal sealed class MainForm : Form
     {
         settingsPath = isolatedSettingsPath;
         Text = sandboxConfig is null ? "PS5 WINDOWS HUB | تشخيص - نسخة اختبار مستقلة" : "PS5 WINDOWS HUB | نسخة اختبار مستقلة — Kyty";
+#if QA_STABLE_SHAPE
+        Text = "PS5 WINDOWS HUB | 0.1.7 QA — نسخة Sandbox فقط";
+#endif
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(860, 700);
         AutoScaleMode = AutoScaleMode.Dpi;
