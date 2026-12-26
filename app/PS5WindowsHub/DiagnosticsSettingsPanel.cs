@@ -212,6 +212,7 @@ internal static class DiagnosticsSettingsQa
             Require(File.ReadAllBytes(target).SequenceEqual(bytes), "fixture remains unchanged");
             Require(Path.GetFullPath(HubSettingsStore.SettingsPath).Contains("PS5WindowsHubDiagnosticsPreview", StringComparison.OrdinalIgnoreCase), "preview storage separate");
             Require(form.Text.Contains("نسخة اختبار مستقلة", StringComparison.Ordinal), "preview label");
+            Require(form.DiagnosticPreviewSafe, "original update and launch actions disabled");
             Console.WriteLine("PS5_SETTINGS_DIAGNOSTICS_ASSERTIONS=" + assertions);
             Console.WriteLine("NO_SHOW_NO_NETWORK_NO_INSTALL_NO_PUBLICATION");
             return 0;
