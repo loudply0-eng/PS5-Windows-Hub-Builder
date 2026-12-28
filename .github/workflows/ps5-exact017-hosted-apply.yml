@@ -1,31 +1,6 @@
 name: PS5 exact original signed 0.1.7 hosted updater acceptance
 on:
   workflow_dispatch:
-    inputs:
-      expected_public_commit:
-        description: Exact reviewed protected main commit
-        required: true
-        type: string
-      confirm_oneoff:
-        description: PS5-EXACT017-HOSTED-APPLY-ONLY
-        required: true
-        type: string
-      draft_release_id:
-        description: Exact unpublished ciphertext-only draft ID
-        required: true
-        type: string
-      asset_id:
-        description: Exact ciphertext-only asset ID
-        required: true
-        type: string
-      cipher_sha256:
-        description: Exact authenticated ciphertext SHA256
-        required: true
-        type: string
-      expiry_epoch:
-        description: Absolute one-use QA deadline (Unix epoch)
-        required: true
-        type: string
 permissions:
   contents: read
 concurrency:
@@ -33,24 +8,27 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual_original_helper:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.triggering_actor == 'loudply0-eng' && github.run_attempt == 1 && inputs.confirm_oneoff == 'PS5-EXACT017-HOSTED-APPLY-ONLY' && inputs.expected_public_commit == github.sha
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.triggering_actor == 'loudply0-eng' && github.run_attempt == 1
     runs-on: windows-latest
     environment: ps5-exact017-original-updater-qa
     timeout-minutes: 20
-    env:
-      PS5_QA_EXPECTED_COMMIT: ${{ inputs.expected_public_commit }}
-      PS5_QA_DEADLINE: ${{ inputs.expiry_epoch }}
-      PS5_QA_CIPHER_SHA: ${{ inputs.cipher_sha256 }}
-      PS5_QA_DRAFT_ID: ${{ inputs.draft_release_id }}
-      PS5_QA_ASSET_ID: ${{ inputs.asset_id }}
+
     steps:
       - name: Exact owner protected run and fresh isolated paths
         shell: pwsh
         env:
           PS5_QA_RUNNER_ENV: ${{ runner.environment }}
+          PS5_QA_EXPECTED_COMMIT: ${{ vars.PS5_QA_EXPECTED_COMMIT }}
+          PS5_QA_DEADLINE: ${{ vars.PS5_QA_DEADLINE }}
+          PS5_QA_CIPHER_SHA: ${{ vars.PS5_QA_CIPHER_SHA }}
+          PS5_QA_DRAFT_ID: ${{ vars.PS5_QA_DRAFT_ID }}
+          PS5_QA_ASSET_ID: ${{ vars.PS5_QA_ASSET_ID }}
+          PS5_QA_BOUND_RUN: ${{ vars.PS5_QA_BOUND_RUN }}
+          PS5_QA_CONFIRM: ${{ vars.PS5_QA_CONFIRM }}
         run: |
           $ErrorActionPreference='Stop'
           if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or $env:PS5_QA_RUNNER_ENV -cne 'github-hosted' -or $env:GITHUB_REPOSITORY_ID -cne '1469726932' -or $env:GITHUB_REPOSITORY_OWNER_ID -cne '277810005' -or $env:GITHUB_ACTOR_ID -cne '277810005' -or $env:GITHUB_REF -cne 'refs/heads/main' -or $env:GITHUB_REF_PROTECTED -cne 'true' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_SHA -cne $env:PS5_QA_EXPECTED_COMMIT -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$'){throw 'EXACT_HOSTED_GATE'}
+          if($env:PS5_QA_BOUND_RUN -cnotmatch '^[0-9]{1,20}$' -or $env:PS5_QA_BOUND_RUN -cne $env:GITHUB_RUN_ID -or $env:PS5_QA_CONFIRM -cne 'PS5-EXACT017-HOSTED-APPLY-ONLY'){throw 'ONE_PENDING_RUN_BINDING_REFUSED'}
           if($env:PS5_QA_DRAFT_ID -cnotmatch '^[0-9]{1,20}$' -or $env:PS5_QA_ASSET_ID -cnotmatch '^[0-9]{1,20}$' -or $env:PS5_QA_CIPHER_SHA -cnotmatch '^[0-9a-f]{64}$' -or $env:PS5_QA_DEADLINE -cnotmatch '^[0-9]{10}$'){throw 'DISPATCH_PIN'}
           $remaining=[int64]$env:PS5_QA_DEADLINE-[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
           if($remaining -le 0 -or $remaining -gt 3600){throw 'ONE_USE_DEADLINE'}
@@ -60,6 +38,11 @@ jobs:
           if(Test-Path -LiteralPath $stageMarker){throw 'NONFRESH_STAGE_MARKER'}
           New-Item -ItemType File -Path $stageMarker -Value "$($env:GITHUB_RUN_ID):$($env:GITHUB_SHA)" -ErrorAction Stop | Out-Null
           Add-Content -LiteralPath $env:GITHUB_ENV -Value 'PS5_QA_RUNNER_ENV=github-hosted' -Encoding utf8
+          foreach($n in @('PS5_QA_EXPECTED_COMMIT','PS5_QA_DEADLINE','PS5_QA_CIPHER_SHA','PS5_QA_DRAFT_ID','PS5_QA_ASSET_ID','PS5_QA_BOUND_RUN','PS5_QA_CONFIRM')){
+            $v=[Environment]::GetEnvironmentVariable($n)
+            if([string]::IsNullOrEmpty($v) -or $v -match '[\r\n]'){throw 'PIN_EXPORT_REFUSED'}
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "$n=$v" -Encoding utf8
+          }
           Write-Host 'EXACT_PROTECTED_HOSTED_RUNNER_FRESH'
       - name: Checkout reviewed public QA code only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -72,7 +55,7 @@ jobs:
           $ErrorActionPreference='Stop'
           if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'PUBLIC_CHECKOUT_PIN'}
           $pins=@{
-            'download_exact_draft.py'='f7af55897289abfa50ec32986ee4318b6c37b4b483f765b695058fb8712b0b18'
+            'download_exact_draft.py'='054ba4fd5c6dd9a79d00d029e1e536b9fd7266f9f20110e02dc643378569b657'
             'Restore-PS5Exact017Inputs.ps1'='caf11f0a19b5eeb40c092e868fd8ceaca919ede7d915fe4e0cdf7844c8658bbd'
             'Invoke-PS5Exact017HostedQA.ps1'='caa5b6c13a263ea824b263d988d133a7c61e51fa7bc04d9703ee6649eb7830e9'
             'Test-PS5Original017HostedApply.ps1'='672feb0f398df359ff71f153791d048ae00e0cc6009768a8e9fb7e3f97f841f9'

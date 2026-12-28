@@ -1,7 +1,7 @@
 import os,sys,json,urllib.request,urllib.parse,hashlib,pathlib,re
 R='loudply0-eng/PS5-Windows-Hub-Builder'
 NAME='ps5-exact017-original-updater-qa-v1.aesgcm'
-TAG='ps5-exact017-original-updater-qa-20261228'
+TAG='ps5-exact017-original-updater-qa-20261228-v2'
 PINS=[85097689,379,96,161735760,66235040,525,97]
 MAGIC=b'PS5QA017-AESGCM-v1\n'
 SIZE=len(MAGIC)+sum(x+28 for x in PINS)
