@@ -60,6 +60,7 @@ def exact_source(raw, project, desired):
         for e in entries:
             p=e.filename
             need(re.fullmatch(r"Source/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.cs",p)
+                 and all(x not in ('.','..') for x in p.split('/'))
                  and p.lower() not in seen and not e.is_dir() and not e.flag_bits&1
                  and (e.external_attr>>16)&0xf000 in (0,stat.S_IFREG)
                  and 0<e.file_size<=SOURCE_MAX,"SOURCE_ENTRY_SCOPE")
@@ -122,6 +123,8 @@ def build(intent_path, source_path, feed, output):
         shutil.copyfile(p,dest)
         need(file_pin(dest,MAX_PACKAGE)[1]==h,"LOCAL_RUNTIME_PACK_PIN")
     pins=exact_source(src,project,intent["version"]);del src
+    with (project/"global.json").open("x",encoding="ascii") as f:
+        json.dump({"sdk":{"version":"8.0.428","rollForward":"disable","allowPrerelease":False}},f)
     for name in ("PS5-Windows-Hub.csproj","Directory.Build.targets","NuGet.Config"):
         shutil.copyfile(QA/name,project/name)
     # No inherited source retrieval / artifact / signer credentials reach compiler.
