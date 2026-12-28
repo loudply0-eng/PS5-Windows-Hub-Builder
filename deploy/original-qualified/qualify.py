@@ -116,13 +116,13 @@ def original_signature(raw, sig64):
 
 def qualify_intent(intent_raw, old_raw, old_sig):
     i = parse(intent_raw, 8192)
-    shape(i, "schema builder_commit core_commit core_tree source_archive_sha256 version previous_manifest_sha256 previous_version release_notes workflow_id run_id artifact_id")
+    shape(i, "schema builder_commit core_commit core_tree source_archive_sha256 version previous_manifest_sha256 previous_version release_notes workflow_id")
     need(i["schema"] == "ps5-original-release-intent-v1", "INTENT_SCHEMA")
     for f in ("builder_commit", "core_commit", "core_tree"):
         need(hexpin(i[f], 40), "COMMIT_PIN")
     for f in ("source_archive_sha256", "previous_manifest_sha256"):
         need(hexpin(i[f]), "SOURCE_OR_PREDECESSOR_PIN")
-    for f in ("workflow_id", "run_id", "artifact_id"):
+    for f in ("workflow_id",):
         need(pinned_int(i[f]), "GITHUB_ID_PIN")
     old = original_signature(old_raw, old_sig)
     need(sha(old_raw) == i["previous_manifest_sha256"] and old["version"] == i["previous_version"], "CURRENT_POINTER_CHANGED")
@@ -130,11 +130,14 @@ def qualify_intent(intent_raw, old_raw, old_sig):
     return i, old
 
 
-def verify_github(i, run, artifact, builder_branch, core_branch):
+def verify_github(i, run, artifact, builder_branch, core_branch, core_repo):
     """Call only with fresh, separately authenticated GETs from GitHub REST.
-    The future receiver is responsible for preventing redirects/response substitution
+    The future receiver is responsible for selecting the one exact run and unique
+    artifact for the intent, preventing redirects/response substitution
     and proving the approved-intent provenance; any one missing field is refusal.
     """
+    need(core_repo.get("id") == CORE_ID and core_repo.get("full_name") == CORE
+         and core_repo.get("private") is True and core_repo.get("owner", {}).get("id") == OWNER_ID, "PRIVATE_CORE_IDENTITY")
     for b, pin in ((builder_branch, i["builder_commit"]), (core_branch, i["core_commit"])):
         need(b.get("name") == "main" and b.get("protected") is True
              and b.get("commit", {}).get("sha") == pin, "REVIEWED_HEAD_NOT_PROTECTED_OR_MOVED")
@@ -145,17 +148,17 @@ def verify_github(i, run, artifact, builder_branch, core_branch):
     for r in (repo, head):
         need(r.get("id") == BUILDER_ID and r.get("full_name") == BUILDER
              and r.get("owner", {}).get("id") == OWNER_ID, "BUILDER_IDENTITY")
-    need(run.get("id") == i["run_id"] and run.get("workflow_id") == i["workflow_id"]
+    need(pinned_int(run.get("id")) and run.get("workflow_id") == i["workflow_id"]
          and run.get("head_branch") == "main" and run.get("head_sha") == i["builder_commit"]
          and run.get("event") == "workflow_dispatch" and run.get("run_attempt") == 1
          and run.get("status") == "completed" and run.get("conclusion") == "success"
          and run.get("actor", {}).get("id") == OWNER_ID
          and run.get("triggering_actor", {}).get("id") == OWNER_ID, "QUALIFIED_RUN_REQUIRED")
     arun = artifact.get("workflow_run") or {}
-    need(arun.get("id") == i["run_id"] and arun.get("head_sha") == i["builder_commit"]
+    need(arun.get("id") == run["id"] and arun.get("head_sha") == i["builder_commit"]
          and arun.get("repository_id") == BUILDER_ID and arun.get("head_repository_id") == BUILDER_ID, "ARTIFACT_PROVENANCE")
-    need(artifact.get("id") == i["artifact_id"] and artifact.get("expired") is False
-         and artifact.get("name") == "ps5-original-qualified-" + i["version"] + "-" + str(i["run_id"])
+    need(pinned_int(artifact.get("id")) and artifact.get("expired") is False
+         and artifact.get("name") == "ps5-original-qualified-" + i["version"] + "-" + str(run["id"])
          and pinned_int(artifact.get("size_in_bytes"))
          and re.fullmatch(r"sha256:[a-f0-9]{64}", artifact.get("digest") or ""), "ENCRYPTED_ARTIFACT_IDENTITY")
 
@@ -201,23 +204,24 @@ def validate_members(package, pins):
 
 
 def qualify_package(intent_raw, old_raw, old_sig, run, artifact, builder_branch,
-                    core_branch, outer_zip, ciphertext, receipt_raw, package):
+                    core_branch, core_repo, outer_zip, ciphertext, receipt_raw, package):
     """Only call after authenticated CMS decrypt and extraction into private scratch.
     Build receipt is inside that exact envelope; caller MUST bind receipt/package
     to decrypted exact ciphertext, never accept independent external file paths.
     Returns exact original-updater shaped bytes, not a signature or authorization.
     """
     i, old = qualify_intent(intent_raw, old_raw, old_sig)
-    verify_github(i, run, artifact, builder_branch, core_branch)
+    verify_github(i, run, artifact, builder_branch, core_branch, core_repo)
     verify_cipher_artifact(outer_zip, artifact, ciphertext)
     r = parse(receipt_raw, 8192)
     shape(r, "schema intent_sha256 builder_commit core_commit core_tree source_archive_sha256 version run_id run_attempt package_bytes package_sha256 members embedded_dll_exact isolated_app_acceptance")
     expect = {"schema": "ps5-original-qualified-build-v1", "intent_sha256": sha(intent_raw),
               "run_attempt": 1, "embedded_dll_exact": True, "isolated_app_acceptance": True}
-    for k in ("builder_commit","core_commit","core_tree","source_archive_sha256","version","run_id"):
+    for k in ("builder_commit","core_commit","core_tree","source_archive_sha256","version"):
         expect[k] = i[k]
+    expect["run_id"] = run["id"]
     need(all(type(r[k]) is type(v) and r[k] == v for k,v in expect.items()), "BUILD_RECEIPT_PIN")
-    need(file_pin(package, MAX_PACKAGE) == (r["package_bytes"],r["package_sha256"]), "CANDIDATE_PACKAGE_PIN")
+    need(type(r["package_bytes"]) is int and hexpin(r["package_sha256"]) and file_pin(package, MAX_PACKAGE) == (r["package_bytes"],r["package_sha256"]), "CANDIDATE_PACKAGE_PIN")
     validate_members(package, r["members"])
     name = "PS5-Windows-Hub-" + i["version"] + ".zip"
     m = {"version": i["version"], "minimum_supported_version": old["version"],
