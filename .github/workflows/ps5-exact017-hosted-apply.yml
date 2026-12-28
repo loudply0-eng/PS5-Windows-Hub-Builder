@@ -1,0 +1,134 @@
+name: PS5 exact original signed 0.1.7 hosted updater acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      expected_public_commit:
+        description: Exact reviewed protected main commit
+        required: true
+        type: string
+      confirm_oneoff:
+        description: PS5-EXACT017-HOSTED-APPLY-ONLY
+        required: true
+        type: string
+      draft_release_id:
+        description: Exact unpublished ciphertext-only draft ID
+        required: true
+        type: string
+      asset_id:
+        description: Exact ciphertext-only asset ID
+        required: true
+        type: string
+      cipher_sha256:
+        description: Exact authenticated ciphertext SHA256
+        required: true
+        type: string
+      expiry_epoch:
+        description: Absolute one-use QA deadline (Unix epoch)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ps5-exact017-original-hosted-apply-oneoff
+  cancel-in-progress: false
+jobs:
+  actual_original_helper:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.triggering_actor == 'loudply0-eng' && github.run_attempt == 1 && inputs.confirm_oneoff == 'PS5-EXACT017-HOSTED-APPLY-ONLY' && inputs.expected_public_commit == github.sha
+    runs-on: windows-latest
+    environment: ps5-exact017-original-updater-qa
+    timeout-minutes: 20
+    env:
+      PS5_QA_EXPECTED_COMMIT: ${{ inputs.expected_public_commit }}
+      PS5_QA_DEADLINE: ${{ inputs.expiry_epoch }}
+      PS5_QA_CIPHER_SHA: ${{ inputs.cipher_sha256 }}
+      PS5_QA_DRAFT_ID: ${{ inputs.draft_release_id }}
+      PS5_QA_ASSET_ID: ${{ inputs.asset_id }}
+    steps:
+      - name: Exact owner protected run and fresh isolated paths
+        shell: pwsh
+        env:
+          PS5_QA_RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or $env:PS5_QA_RUNNER_ENV -cne 'github-hosted' -or $env:GITHUB_REPOSITORY_ID -cne '1469726932' -or $env:GITHUB_REPOSITORY_OWNER_ID -cne '277810005' -or $env:GITHUB_ACTOR_ID -cne '277810005' -or $env:GITHUB_REF -cne 'refs/heads/main' -or $env:GITHUB_REF_PROTECTED -cne 'true' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_SHA -cne $env:PS5_QA_EXPECTED_COMMIT -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$'){throw 'EXACT_HOSTED_GATE'}
+          if($env:PS5_QA_DRAFT_ID -cnotmatch '^[0-9]{1,20}$' -or $env:PS5_QA_ASSET_ID -cnotmatch '^[0-9]{1,20}$' -or $env:PS5_QA_CIPHER_SHA -cnotmatch '^[0-9a-f]{64}$' -or $env:PS5_QA_DEADLINE -cnotmatch '^[0-9]{10}$'){throw 'DISPATCH_PIN'}
+          $remaining=[int64]$env:PS5_QA_DEADLINE-[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          if($remaining -le 0 -or $remaining -gt 3600){throw 'ONE_USE_DEADLINE'}
+          foreach($p in @('C:\QaInputs','C:\QaApply',(Join-Path $env:LOCALAPPDATA 'PS5WindowsHub'),(Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'PS5 Hub Logs'))){if(Test-Path -LiteralPath $p){throw 'NONFRESH_HOSTED_RUNNER'}}
+          if(Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'PS5Exact017QA.aesgcm')){throw 'NONFRESH_CIPHERTEXT'}
+          $stageMarker=Join-Path $env:RUNNER_TEMP 'PS5Exact017QA-owned.stage'
+          if(Test-Path -LiteralPath $stageMarker){throw 'NONFRESH_STAGE_MARKER'}
+          New-Item -ItemType File -Path $stageMarker -Value "$($env:GITHUB_RUN_ID):$($env:GITHUB_SHA)" -ErrorAction Stop | Out-Null
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'PS5_QA_RUNNER_ENV=github-hosted' -Encoding utf8
+          Write-Host 'EXACT_PROTECTED_HOSTED_RUNNER_FRESH'
+      - name: Checkout reviewed public QA code only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout and QA source hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'PUBLIC_CHECKOUT_PIN'}
+          $pins=@{
+            'download_exact_draft.py'='f7af55897289abfa50ec32986ee4318b6c37b4b483f765b695058fb8712b0b18'
+            'Restore-PS5Exact017Inputs.ps1'='caf11f0a19b5eeb40c092e868fd8ceaca919ede7d915fe4e0cdf7844c8658bbd'
+            'Invoke-PS5Exact017HostedQA.ps1'='caa5b6c13a263ea824b263d988d133a7c61e51fa7bc04d9703ee6649eb7830e9'
+            'Test-PS5Original017HostedApply.ps1'='672feb0f398df359ff71f153791d048ae00e0cc6009768a8e9fb7e3f97f841f9'
+          }
+          foreach($name in $pins.Keys){
+            $path=Join-Path 'qa/ps5-exact017-hosted-apply' $name
+            if((Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant() -cne $pins[$name]){throw 'REVIEWED_QA_SOURCE_PIN'}
+          }
+      - name: Read exact unpublished ciphertext draft asset with read-only repository token
+        shell: pwsh
+        env:
+          QA_GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge [int64]$env:PS5_QA_DEADLINE){throw 'ONE_USE_DEADLINE'}
+          & python -B qa/ps5-exact017-hosted-apply/download_exact_draft.py $env:PS5_QA_DRAFT_ID $env:PS5_QA_ASSET_ID $env:PS5_QA_CIPHER_SHA (Join-Path $env:RUNNER_TEMP 'PS5Exact017QA.aesgcm')
+          if($LASTEXITCODE -ne 0){throw 'DRAFT_ACCESS_OR_PIN_REFUSED_NO_DECRYPT_NO_EXECUTION'}
+      - name: Decrypt seven exact signed QA inputs with independent transient secret only
+        shell: pwsh
+        env:
+          QA_AES_KEY: ${{ secrets.PS5_EXACT017_QA_AES_KEY }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge [int64]$env:PS5_QA_DEADLINE){throw 'ONE_USE_DEADLINE'}
+          & ./qa/ps5-exact017-hosted-apply/Restore-PS5Exact017Inputs.ps1 -CipherPath (Join-Path $env:RUNNER_TEMP 'PS5Exact017QA.aesgcm') -CipherSha $env:PS5_QA_CIPHER_SHA
+      - name: Run original helper exactly once with exact per-binary firewall blocks and observe actual restart
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge [int64]$env:PS5_QA_DEADLINE){throw 'ONE_USE_DEADLINE'}
+          & ./qa/ps5-exact017-hosted-apply/Invoke-PS5Exact017HostedQA.ps1 -HarnessPath (Join-Path $env:GITHUB_WORKSPACE 'qa/ps5-exact017-hosted-apply/Test-PS5Original017HostedApply.ps1') -HarnessSha '672feb0f398df359ff71f153791d048ae00e0cc6009768a8e9fb7e3f97f841f9'
+      - name: No artifact publication; discard only known exact staging files
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $stageMarker=Join-Path $env:RUNNER_TEMP 'PS5Exact017QA-owned.stage'
+          if(!(Test-Path -LiteralPath $stageMarker)){Write-Host 'NO_OWNED_STAGE_NO_CLEANUP';return}
+          if($env:PS5_QA_RUNNER_ENV -cne 'github-hosted' -or $env:GITHUB_REPOSITORY_ID -cne '1469726932' -or $env:GITHUB_RUN_ATTEMPT -cne '1'){throw 'CLEANUP_SCOPE_REFUSED'}
+          $m=Get-Item -LiteralPath $stageMarker -Force
+          if($m.PSIsContainer -or ($m.Attributes -band [IO.FileAttributes]::ReparsePoint) -or [IO.File]::ReadAllText($stageMarker) -cne "$($env:GITHUB_RUN_ID):$($env:GITHUB_SHA)"){throw 'CLEANUP_MARKER_REFUSED'}
+          $inputDir='C:\QaInputs'
+          if(Test-Path -LiteralPath $inputDir){
+            $r=Get-Item -LiteralPath $inputDir -Force
+            if(!$r.PSIsContainer -or ($r.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $r.FullName -ine $inputDir){throw 'CLEANUP_INPUT_SCOPE_REFUSED'}
+            $names=@('PS5-Windows-Hub-0.1.6.zip','manifest.json','manifest.sig.base64','PS5WindowsHub.Updater.exe','PS5-Windows-Hub-0.1.7.zip','candidate-manifest.json','candidate-manifest.sig.base64')
+            foreach($v in Get-ChildItem -LiteralPath $inputDir -Force){if($v.PSIsContainer -or ($v.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $v.Name -cnotin $names){throw 'UNEXPECTED_PLAINTEXT_FILE_CLEANUP_REFUSED'}}
+            foreach($v in Get-ChildItem -LiteralPath $inputDir -Force){Remove-Item -LiteralPath $v.FullName -ErrorAction Stop}
+            Remove-Item -LiteralPath $inputDir -ErrorAction Stop
+          }
+          $cipher=Join-Path $env:RUNNER_TEMP 'PS5Exact017QA.aesgcm'
+          if(Test-Path -LiteralPath $cipher){
+            $f=Get-Item -LiteralPath $cipher -Force
+            if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Name -cne 'PS5Exact017QA.aesgcm'){throw 'CIPHERTEXT_CLEANUP_SCOPE_REFUSED'}
+            Remove-Item -LiteralPath $f.FullName -ErrorAction Stop
+          }
+          Write-Host 'KNOWN_INPUTS_REMOVED_NO_ARTIFACT_NO_RELEASE_WRITE_EPHEMERAL_RUNNER_DISCARDS_APP_STATE'
+# No signing keys, source archive, publish, upload-artifact or write permission.
+# Owner revokes temporary independent AES secret after terminal success/failure; never re-run.
