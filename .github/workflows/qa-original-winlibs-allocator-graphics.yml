@@ -1,0 +1,141 @@
+name: Verify original public allocator and two ordinary graphics helpers
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-original-winlibs-allocator-graphics.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: original-winlibs-allocator-graphics-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  compare-public-allocator-and-graphics:
+    if: github.actor == 'loudply0-eng' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    env:
+      WINLIBS_RELEASE: 15.2.0posix-14.0.0-ucrt-r7
+      WINLIBS_ZIP: winlibs-x86_64-posix-seh-gcc-15.2.0-mingw-w64ucrt-14.0.0-r7.zip
+      WINLIBS_SHA256: cb2fbad6162540cdf5e1facdce08d4dac359e8cf64f7f696a99274291763b815
+    steps:
+      - name: Fetch exact public upstream source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: boykopovar/AnyPS5
+          ref: 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify source and original public compiler archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 62bd7dd61e2b8a7a59262c4c145edff549bae5b9
+          echo 'PUBLIC_SOURCE_HEAD_VERIFIED'
+          git submodule status > "$RUNNER_TEMP/top-level-submodules.txt"
+          test "$(wc -l < "$RUNNER_TEMP/top-level-submodules.txt" | tr -d '[:space:]')" = 34
+          if grep -Eq '^[-+U]' "$RUNNER_TEMP/top-level-submodules.txt"; then
+            echo 'Unpinned or missing top-level dependency' >&2; exit 1
+          fi
+          git submodule status --recursive > "$RUNNER_TEMP/submodule-status.txt"
+          test "$(git -C 3rdparty/quickjs rev-parse HEAD)" = 6d46d07d04041b40f4f49eaa7fdebe44c314c699
+          test "$(git -C 3rdparty/quickjs config -f .gitmodules --get submodule.test262.update)" = none
+          # Pinned QuickJS marks its optional test262 corpus update=none.
+          awk '/^[+U]/{bad=1} /^-/ && $2!="3rdparty/quickjs/test262"{bad=1} END{exit bad}' "$RUNNER_TEMP/submodule-status.txt"
+          echo 'PUBLIC_PINNED_SUBMODULES_VERIFIED'
+          for prefix in ucrt64 mingw64; do
+            bundle="C:/Program Files/Git/$prefix/etc/ssl/certs/ca-bundle.crt"
+            if [ -f "$bundle" ]; then echo "SSL_CERT_FILE=$bundle" >> "$GITHUB_ENV"; break; fi
+          done
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
+          bytes="$(wc -c < "$RUNNER_TEMP/winlibs.zip" | tr -d '[:space:]')"
+          echo "WINLIBS_ARCHIVE_BYTES=$bytes"
+          test "$bytes" = 267593703
+          printf '%s  %s\n' "$WINLIBS_SHA256" "$RUNNER_TEMP/winlibs.zip" | sha256sum -c -
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs
+          echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
+
+      - name: Verify toolchain and configure original Release settings
+        run: |
+          set -euo pipefail
+          gcc --version
+          test "$(gcc -dumpfullversion)" = 15.2.0
+          g++ --version
+          test "$(g++ -dumpfullversion)" = 15.2.0
+          cmake --version
+          ninja --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+
+      - name: Authenticate official public reference archive
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/public-reference.zip" "https://github.com/boykopovar/AnyPS5/releases/download/v0.1.5/prx-windows-unpatched-v0.1.5.zip"
+          test "$(wc -c < "$RUNNER_TEMP/public-reference.zip" | tr -d '[:space:]')" = 119524652
+          printf '%s  %s\n' '56badf93fc5bd61ac38039873c0f341b0f6aebcd8de3c9d0967199630263b0e6' "$RUNNER_TEMP/public-reference.zip" | sha256sum -c -
+
+      - name: Build unmodified allocator and verify the vendored redirect separately
+        run: |
+          set -euo pipefail
+          test "$(git -C 3rdparty/mimalloc rev-parse HEAD)" = f8401befa675adb13b98decababd7fdc59572477
+          python - "$RUNNER_TEMP/public-reference.zip" <<'PY'
+          import hashlib, json, os, pathlib, struct, subprocess, sys, zipfile
+          def sha(b):
+              return hashlib.sha256(b).hexdigest()
+          def epoch(b):
+              pe=struct.unpack_from('<I',b,60)[0]
+              assert b[:2]==b'MZ' and b[pe:pe+4]==b'PE\x00\x00'
+              return struct.unpack_from('<I',b,pe+8)[0]
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              def reference(name):
+                  matches=[i for i in z.infolist() if pathlib.PurePosixPath(i.filename).name==name and not i.is_dir()]
+                  assert len(matches)==1
+                  return z.read(matches[0])
+              passed=0
+              copied_exact=False
+              ref=reference('mimalloc.dll')
+              assert len(ref)==406408
+              e=epoch(ref)
+              assert e>0
+              result=subprocess.run(['cmake','--build','build','--target','mimalloc','--parallel','2'],env={**os.environ,'SOURCE_DATE_EPOCH':str(e)})
+              paths=list(pathlib.Path('build/3rdparty/mimalloc').rglob('mimalloc.dll'))
+              if result.returncode or len(paths)!=1:
+                  print('ALLOCATOR_RESULT='+json.dumps({'name':'mimalloc.dll','built':False,'exact':False,'matches':len(paths)}),flush=True)
+              else:
+                  p=paths[0]; actual=p.read_bytes()
+                  exact=actual==ref
+                  passed+=exact
+                  print('ALLOCATOR_RESULT='+json.dumps({'name':'mimalloc.dll','built':True,'bytes':len(actual),'reference_bytes':len(ref),'epoch':e,'reference_sha256':sha(ref),'actual_sha256':sha(actual),'exact':exact},sort_keys=True),flush=True)
+                  vendor_path=pathlib.Path('3rdparty/mimalloc/bin/mimalloc-redirect.dll')
+                  copied_path=p.parent/'mimalloc-redirect.dll'
+                  if vendor_path.is_file() and copied_path.is_file():
+                      vendored=vendor_path.read_bytes()
+                      copied=copied_path.read_bytes()
+                      redirect_ref=reference('mimalloc-redirect.dll')
+                      copied_exact=vendored==copied==redirect_ref
+                      print('VENDORED_REDIRECT_RESULT='+json.dumps({'name':'mimalloc-redirect.dll','rebuilt':False,'copied_from_pinned_vendor_source':vendored==copied,'bytes':len(copied),'reference_sha256':sha(redirect_ref),'actual_sha256':sha(copied),'exact':copied_exact},sort_keys=True),flush=True)
+                  else:
+                      print('VENDORED_REDIRECT_RESULT='+json.dumps({'name':'mimalloc-redirect.dll','rebuilt':False,'exact':False,'reason':'expected vendor or copied file missing'}),flush=True)
+              for target in ('libSceAgcResourceRegistration','libSceGnmDriverCompat1'):
+                  name=target+'.prx'
+                  ref=reference(name)
+                  assert len(ref)==44659
+                  e=epoch(ref)
+                  assert e>0
+                  result=subprocess.run(['cmake','--build','build','--target',target,'--parallel','2'],env={**os.environ,'SOURCE_DATE_EPOCH':str(e)})
+                  p=pathlib.Path('build/core/libs/libs/unpatched')/name
+                  if result.returncode or not p.is_file():
+                      print('PUBLIC_TARGET_RESULT='+json.dumps({'name':name,'built':False,'exact':False}),flush=True)
+                      continue
+                  actual=p.read_bytes(); exact=actual==ref; passed+=exact
+                  print('PUBLIC_TARGET_RESULT='+json.dumps({'name':name,'built':True,'bytes':len(actual),'epoch':e,'reference_sha256':sha(ref),'actual_sha256':sha(actual),'exact':exact},sort_keys=True),flush=True)
+          print('EXACT_REBUILT_PUBLIC_TARGETS='+str(passed)+'/3',flush=True)
+          print('NO_PATCHED_TARGET_NO_ARTIFACT_NO_INSTALL_NO_PUBLICATION',flush=True)
+          sys.exit(0 if passed==3 and copied_exact else 1)
+          PY
