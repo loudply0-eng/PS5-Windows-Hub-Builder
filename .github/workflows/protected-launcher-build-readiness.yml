@@ -1,0 +1,60 @@
+name: Protected launcher build readiness (disabled)
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/protected-launcher-build-readiness.yml']
+  workflow_dispatch:
+    inputs:
+      check_readiness:
+        description: 'Readiness only; does not access private source, build or publish.'
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  review-disabled-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Enforce draft no-build contract
+        run: |
+          set -euo pipefail
+          echo 'READINESS_ONLY: no private checkout, secret, build, signing, artifact or release operation.'
+  reviewed-main-owner-readiness:
+    needs: review-disabled-contract
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor == 'loudply0-eng' && github.actor_id == '277810005' && github.triggering_actor == 'loudply0-eng' && inputs.check_readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fail closed until a separately reviewed admission exists
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1469726932
+          test "$GITHUB_REPOSITORY_OWNER_ID" = 277810005
+          test "$GITHUB_ACTOR_ID" = 277810005
+          test "$GITHUB_TRIGGERING_ACTOR" = loudply0-eng
+          echo 'DISABLED: exact authorized source manifest, compiler SDK and release build recipe not admitted.'
+          echo 'DISABLED: protected environment ps5-private-source-build and minimum read-only private-source identity not provisioned/verified.'
+          echo 'No private access or build attempted.'
+
+# Future protected source-build lane (separate reviewed PR; deliberately absent here):
+# - A preflight must confirm the exact public main revision and owner/triggering actor,
+#   private source repository identity, reviewed immutable source commit, complete
+#   source/file digest manifest, dependency/toolchain pins, source scope and build recipe.
+# - Owner must explicitly provision and verify environment ps5-private-source-build
+#   with protected-main-only deployment, required independent reviewer(s), and no bypass.
+#   Do not create or auto-reference an unverified environment in this draft.
+# - Use only a short-lived least privilege private repository Contents:read checkout
+#   identity scoped to that one repository in that environment; no org-wide tokens,
+#   no private key material in Builder, no credentials printed or persisted.
+# - Checkout only admitted immutable source after approval, persist-credentials:false,
+#   no private source/caches/logs in public artifacts. Build/tests fail closed.
+#   Review any public artifact for proprietary/source leakage and provenance first.
+# - Start with unsigned QA only. Original signing/canonical update publication must
+#   stay a separate approved original custody/channel process.
+# This file intentionally has NO private checkout, credential, build, artifact upload
+# or publish job. Enabling real source execution requires a new reviewed change.
