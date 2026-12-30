@@ -39,10 +39,55 @@ jobs:
             $fixture='70b02bacaf8cacd014a31fc85625250678ff0daa'
           }
           foreach($path in $pins.Keys){if((git rev-parse ("HEAD:"+$path)) -cne $pins[$path]){throw 'BLOB_PIN_REFUSED'}}
-          & git apply --unidiff-zero --check $patch
-          if($LASTEXITCODE -ne 0){throw 'EXACT_PATCH_CHECK_FAILED'}
-          & git apply --unidiff-zero $patch
-          if($LASTEXITCODE -ne 0){throw 'EXACT_PATCH_APPLY_FAILED'}
+          # Read pinned Git blobs as UTF-8 text, separately from Windows checkout EOLs.
+          function Read-PinnedText([string]$Path){
+            $psi=[Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName=(Get-Command git -CommandType Application | Select-Object -First 1).Source
+            $psi.WorkingDirectory=(Get-Location).Path
+            $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true
+            $psi.RedirectStandardOutput=$true
+            $psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true)
+            $psi.ArgumentList.Add('show'); $psi.ArgumentList.Add('HEAD:'+$Path)
+            $p=[Diagnostics.Process]::Start($psi)
+            if($null -eq $p){throw 'GIT_BLOB_READ_FAILED'}
+            try{
+              $raw=$p.StandardOutput.ReadToEnd()
+              if(!$p.WaitForExit(10000)){throw 'GIT_BLOB_READ_TIMEOUT'}
+              if($p.ExitCode -ne 0){throw 'GIT_BLOB_READ_FAILED'}
+              return $raw
+            }finally{
+              if(!$p.HasExited){$p.Kill();$null=$p.WaitForExit(5000)}
+              $p.Dispose()
+            }
+          }
+          function Normalize-LF([string]$Text){return $Text.Replace("`r`n","`n")}
+          $rawOriginal=Read-PinnedText $harness
+          $rawPatch=Read-PinnedText $patch
+          $workOriginal=[IO.File]::ReadAllText((Resolve-Path -LiteralPath $harness).Path)
+          $workPatch=[IO.File]::ReadAllText((Resolve-Path -LiteralPath $patch).Path)
+          $baseText=Normalize-LF $rawOriginal
+          $delta=Normalize-LF $rawPatch
+          if((Normalize-LF $workOriginal) -cne $baseText -or (Normalize-LF $workPatch) -cne $delta){throw 'WORKTREE_NOT_NORMALIZED_PINNED_BLOB'}
+          $endl=[ordered]@{blob_source_crlf=[regex]::Matches($rawOriginal,'\r\n').Count;worktree_source_crlf=[regex]::Matches($workOriginal,'\r\n').Count;blob_patch_crlf=[regex]::Matches($rawPatch,'\r\n').Count;worktree_patch_crlf=[regex]::Matches($workPatch,'\r\n').Count}
+          Write-Host ('PUBLIC_LINE_ENDING_COUNTS '+($endl|ConvertTo-Json -Compress))
+          if($baseText.Contains("`r") -or $delta.Contains("`r")){throw 'UNEXPECTED_BARE_CR'}
+          $rows=$delta.TrimEnd([char]10).Split([char]10)
+          if($rows.Count -ne 55 -or $rows[0] -cne ('--- a/'+$harness) -or $rows[1] -cne ('+++ b/'+$harness) -or $rows[2] -cne '@@ -488,7 +488,45 @@'){throw 'EXACT_SINGLE_HUNK_HEADER_REFUSED'}
+          $deleted=@($rows[3..54] | Where-Object {$_.StartsWith('-')} | ForEach-Object {$_.Substring(1)})
+          $added=@($rows[3..54] | Where-Object {$_.StartsWith('+')} | ForEach-Object {$_.Substring(1)})
+          if($deleted.Count -ne 7 -or $added.Count -ne 45 -or ($deleted.Count+$added.Count) -ne 52){throw 'EXACT_HUNK_COUNTS_REFUSED'}
+          $oldBlock=$deleted -join "`n"; $newBlock=$added -join "`n"
+          $sourceLines=$baseText.Split([char]10)
+          if($sourceLines.Count -lt 494 -or ($sourceLines[487..493] -join "`n") -cne $oldBlock){throw 'EXACT_OLD_BLOCK_LINE_POSITION_REFUSED'}
+          $at=$baseText.IndexOf($oldBlock,[StringComparison]::Ordinal)
+          if($at -lt 0 -or $at -ne $baseText.LastIndexOf($oldBlock,[StringComparison]::Ordinal)){throw 'EXACT_OLD_BLOCK_UNIQUE_REFUSED'}
+          $candidate=$baseText.Substring(0,$at)+$newBlock+$baseText.Substring($at+$oldBlock.Length)
+          if($candidate.Substring(0,$at)+$oldBlock+$candidate.Substring($at+$newBlock.Length) -cne $baseText -or $candidate.Split([char]10).Count -ne ($sourceLines.Count+38)){throw 'NORMALIZED_PATCH_ROUNDTRIP_REFUSED'}
+          $path=(Resolve-Path -LiteralPath $harness).Path
+          [IO.File]::WriteAllText($path,$candidate,[Text.UTF8Encoding]::new($false))
+          if([IO.File]::ReadAllText($path) -cne $candidate){throw 'PATCHED_GUEST_READBACK_REFUSED'}
+          if(@(git diff --name-only).Count -ne 1 -or (git diff --name-only) -cne $harness){throw 'UNEXPECTED_GUEST_CHANGE'}
+          Write-Host 'PASS_EXACT_NORMALIZED_SINGLE_HUNK_AND_ROUNDTRIP'
           foreach($path in @($harness,$fixture)){
             $tokens=$null; $errors=$null
             $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path,[ref]$tokens,[ref]$errors)
