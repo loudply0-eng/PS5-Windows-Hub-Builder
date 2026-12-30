@@ -1,0 +1,57 @@
+name: PS5 synthetic updater process contract (isolated diagnostic draft)
+on:
+  push:
+    branches:
+      - qa/ps5-original017-helper-diagnostic-draft-20261230
+    paths:
+      - '.github/workflows/ps5-original017-helper-diagnostic-selftest.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-only:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa/ps5-original017-helper-diagnostic-draft-20261230' && github.repository == 'loudply0-eng/PS5-Windows-Hub-Builder' && github.repository_id == '1469726932' && github.repository_owner_id == '277810005' && github.actor_id == '277810005' && github.run_attempt == 1
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact public QA commit without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate exact baseline and draft; parse only, never launch real updater
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $base='7e47af707043508d32b9e36dd18b4320976ff700'
+          $harness='qa/ps5-exact017-hosted-apply/Test-PS5Original017HostedApply.ps1'
+          $patch='qa/ps5-original017-helper-diagnostic-draft/OriginalHelperDiagnostic.diff'
+          $fixture='qa/ps5-original017-helper-diagnostic-draft/Test-SyntheticArgumentContract.ps1'
+          $workflow='.github/workflows/ps5-original017-helper-diagnostic-selftest.yml'
+          if($env:RUNNER_OS -cne 'Windows' -or $PSVersionTable.PSVersion.Major -lt 7){throw 'WINDOWS_PWSH7_REQUIRED'}
+          if((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git merge-base HEAD $base) -cne $base){throw 'BASE_OR_HEAD_PIN_REFUSED'}
+          $expected=@($patch,$fixture,$workflow) | Sort-Object
+          $actual=@(git diff --name-only $base HEAD) | Sort-Object
+          if(@(Compare-Object $expected $actual).Count -ne 0){throw 'UNEXPECTED_DRAFT_FILE_CHANGE'}
+          $pins=@{
+            $harness='4739dcf695cb51332f29414b8305881fd31dc011'
+            $patch='fb7e515d44afc61afd0c1cd61db30693b71516fe'
+            $fixture='70b02bacaf8cacd014a31fc85625250678ff0daa'
+          }
+          foreach($path in $pins.Keys){if((git rev-parse ("HEAD:"+$path)) -cne $pins[$path]){throw 'BLOB_PIN_REFUSED'}}
+          & git apply --unidiff-zero --check $patch
+          if($LASTEXITCODE -ne 0){throw 'EXACT_PATCH_CHECK_FAILED'}
+          & git apply --unidiff-zero $patch
+          if($LASTEXITCODE -ne 0){throw 'EXACT_PATCH_APPLY_FAILED'}
+          foreach($path in @($harness,$fixture)){
+            $tokens=$null; $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count -ne 0){$errors | ForEach-Object { Write-Host $_.Message }; throw 'POWERSHELL_AST_PARSE_FAILED'}
+          }
+          Write-Host 'PASS_EXACT_PUBLIC_PATCH_AND_AST_PARSE_NO_REAL_HELPER'
+      - name: Execute only inert synthetic process fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./qa/ps5-original017-helper-diagnostic-draft/Test-SyntheticArgumentContract.ps1
+          Write-Host 'PASS_SYNTHETIC_CONTRACT_NO_RELEASE_OR_SIGNER'
