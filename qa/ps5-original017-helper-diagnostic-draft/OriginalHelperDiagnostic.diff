@@ -1,0 +1,55 @@
+--- a/qa/ps5-exact017-hosted-apply/Test-PS5Original017HostedApply.ps1
++++ b/qa/ps5-exact017-hosted-apply/Test-PS5Original017HostedApply.ps1
+@@ -488,7 +488,45 @@
+-    $helperArgs=@('--install-dir',$app,'--payload-dir',$payload,'--parent-pid',$base.Id.ToString())
+-    $helper=Start-Process -FilePath $helperCopy -WorkingDirectory $helperDir -ArgumentList $helperArgs -WindowStyle Hidden -PassThru
+-    $startedHelper=$true;$status='GUEST_HELPER_STARTED'
+-    if(!$base.HasExited -and !$base.CloseMainWindow()){Fail 'ORIGINAL_PARENT_NORMAL_CLOSE_REFUSED'}
+-    if(!$base.WaitForExit(60000)){Fail 'ORIGINAL_PARENT_NORMAL_CLOSE_TIMEOUT'}
+-    if(!$helper.WaitForExit(180000)){Fail 'GUEST_HELPER_EXIT_TIMEOUT_DISCARD_GUEST'}
+-    if($helper.ExitCode -ne 0){Fail 'GUEST_HELPER_NONZERO_EXIT'}
++    # Match recovered launcher semantics with typed .NET arguments (PowerShell 7).
++    $expectedHelperDir=[IO.Path]::GetFullPath((Join-Path $data 'Updater'))
++    $expectedHelper=[IO.Path]::GetFullPath((Join-Path $expectedHelperDir $HelperName))
++    $stagingPrefix=[IO.Path]::GetFullPath((Join-Path $data 'Updates\Staging')).TrimEnd('\')+'\'
++    $fullPayload=[IO.Path]::GetFullPath($payload)
++    if([IO.Path]::GetFullPath($helperCopy) -ine $expectedHelper -or
++       [IO.Path]::GetFullPath($helperDir) -ine $expectedHelperDir -or
++       !$fullPayload.StartsWith($stagingPrefix,[StringComparison]::OrdinalIgnoreCase)){
++        Fail 'ORIGINAL_LAUNCH_PATH_CONTRACT_REFUSED'
++    }
++    $psi=[Diagnostics.ProcessStartInfo]::new()
++    $psi.FileName=$expectedHelper
++    $psi.WorkingDirectory=$expectedHelperDir
++    $psi.UseShellExecute=$false
++    $psi.CreateNoWindow=$true
++    foreach($arg in @('--install-dir',([IO.Path]::GetFullPath($app).TrimEnd('\')),'--payload-dir',$fullPayload,'--parent-pid',$base.Id.ToString([Globalization.CultureInfo]::InvariantCulture))){
++        $psi.ArgumentList.Add([string]$arg)
++    }
++    $helper=[Diagnostics.Process]::Start($psi)
++    if($null -eq $helper){Fail 'ORIGINAL_HELPER_START_FAILED'}
++    $startedHelper=$true;$status='GUEST_HELPER_STARTED'
++    # Keep actual parent normal exit and fail-closed acceptance, never force restart.
++    if(!$base.HasExited -and !$base.CloseMainWindow()){Fail 'ORIGINAL_PARENT_NORMAL_CLOSE_REFUSED'}
++    if(!$base.WaitForExit(60000)){Fail 'ORIGINAL_PARENT_NORMAL_CLOSE_TIMEOUT'}
++    $wait=[Diagnostics.Stopwatch]::StartNew()
++    $helperExited=$false
++    for($sample=1;$sample -le 6;$sample++){
++        $remaining=[Math]::Max(0,180000-[int]$wait.ElapsedMilliseconds)
++        if($helper.WaitForExit([Math]::Min(30000,$remaining))){$helperExited=$true;break}
++        try{
++            $helper.Refresh()
++            if($helper.HasExited){$helperExited=$true;break}
++            # No paths, command line, titles, process dumps, or contents in logs.
++            $stat=[ordered]@{sample=$sample;elapsed_ms=[int]$wait.ElapsedMilliseconds;cpu_ms=[int64]$helper.TotalProcessorTime.TotalMilliseconds;threads=$helper.Threads.Count;working_set_bytes=$helper.WorkingSet64;parent_exited=$base.HasExited}
++            Write-Host ('GUEST_HELPER_WAIT_METADATA '+($stat|ConvertTo-Json -Compress))
++        }catch{
++            Write-Host ('GUEST_HELPER_WAIT_METADATA_UNAVAILABLE sample='+$sample)
++        }
++        if($wait.ElapsedMilliseconds -ge 180000){break}
++    }
++    if(!$helperExited -and !$helper.WaitForExit(0)){Fail 'GUEST_HELPER_EXIT_TIMEOUT_DISCARD_GUEST'}
++    if($helper.ExitCode -ne 0){
++        Write-Host ('GUEST_HELPER_EXIT_CODE='+$helper.ExitCode)
++        Fail 'GUEST_HELPER_NONZERO_EXIT'
++    }
