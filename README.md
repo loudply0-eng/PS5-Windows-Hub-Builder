@@ -1,20 +1,20 @@
 # PS5 Windows Hub — Builder
 
-Public, owner-triggered Windows CI for PS5 Windows Hub.
+Public Windows CI for PS5 Windows Hub.
 
 ## Current workflow
 
 `.github/workflows/build-windows.yml` builds the upstream AnyPS5 **relinker-only** target for Windows from the fixed upstream release v0.1.5.
 
-- Trigger: manual `workflow_dispatch`
+- Trigger: manual `workflow_dispatch` or a pull request targeting `main`
 - Runner: GitHub-hosted Windows runner
 - Toolchain: MSYS2 UCRT64 / MinGW-w64
 - Upstream source: public AnyPS5 tag v0.1.5, pinned to commit `62bd7dd61e2b8a7a59262c4c145edff549bae5b9`
 - Tests: CTest
-- Output: relinker executable, corresponding upstream source archive, license and SHA-256 checksums
+- Output for manual runs: relinker executable, corresponding upstream source archive, license and SHA-256 checksums
 - Artifact retention: 14 days
 
-Only the GitHub account `loudply0-eng` can start this workflow in this repository. It has read-only repository permissions and uses no secrets or private-repository token.
+The build job runs only when the actor is `loudply0-eng`. It has read-only repository permissions and uses no secrets or private-repository token.
 
 ## Important limitation
 
